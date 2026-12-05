@@ -2,8 +2,9 @@
 //
 // Video: the 240x160 frame is uploaded to a streaming texture and scaled to
 // the window (aspect-correct, optional integer scaling / smooth filter / LCD or
-// CRT effect). The core can draw a larger frame (Port_WideSetSize); its size
-// comes with each frame.
+// CRT effect). With the "Window" screen shape the frame is larger than the GBA
+// screen, as large as the window holds at that scale (Port_CanvasSize), and
+// follows the window every frame.
 // Audio: the port's 65536 Hz output goes to an SDL audio stream.
 // Input: keyboard, gamepads (the AYN Thor's built-in controls show up as one)
 // and, on touch screens, an on-screen pad drawn over the game.
@@ -389,12 +390,26 @@ static double AudioTarget(void)
     return SDL_min(PORT_AUDIO_RATE * 0.07, SDL_max(PORT_AUDIO_RATE * 0.04, 2.0 * sAudioChunk + frame));
 }
 
-// The picture size to ask for: the GBA's 240x160. (The widescreen values
-// never had a wider frame in this port: the core drew 240x160 for all of them.)
+// The picture size the screen shape asks for: the GBA's 240x160, or with
+// "window" as large as the window holds (Port_CanvasSize). The other widescreen
+// values are inert: this port never had their wider frames (the core drew
+// 240x160 for all of them), and "auto", the default, must keep the GBA frame.
 static void WantedCanvas(int* width, int* height)
 {
-    *width = GBA_SCREEN_WIDTH;
-    *height = GBA_SCREEN_HEIGHT;
+    static int lastW = GBA_SCREEN_WIDTH, lastH = GBA_SCREEN_HEIGHT;
+    int w = 0, h = 0;
+
+    if (sConfig.widescreen != PORT_WIDE_WINDOW) {
+        *width = GBA_SCREEN_WIDTH;
+        *height = GBA_SCREEN_HEIGHT;
+        return;
+    }
+    OutputSize(&w, &h);
+    const int maxSize = (int)SDL_GetNumberProperty(SDL_GetRendererProperties(sRenderer),
+                                                   SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 0);
+    Port_CanvasSize(w, h, sConfig.integerScaling, maxSize, &lastW, &lastH); // unchanged when minimised
+    *width = lastW;
+    *height = lastH;
 }
 
 static void AskCanvas(void)
@@ -1323,7 +1338,10 @@ bool Port_HostInit(const PortHostConfig* cfg)
 
     const SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY |
                                   (sConfig.fullscreen ? SDL_WINDOW_FULLSCREEN : 0);
-    const int startW = PortConfig_WideWidth(sConfig.widescreen == PORT_WIDE_AUTO ? PORT_WIDE_OFF : sConfig.widescreen, 1.5f);
+    // The startup window as upstream sizes it (the "window" shape starts 3:2, then follows it).
+    const int startW = PortConfig_WideWidth(
+        sConfig.widescreen == PORT_WIDE_AUTO || sConfig.widescreen == PORT_WIDE_WINDOW ? PORT_WIDE_OFF : sConfig.widescreen,
+        1.5f);
     if (!SDL_CreateWindowAndRenderer("Wario Land 4", startW * sConfig.windowScale,
                                      GBA_SCREEN_HEIGHT * sConfig.windowScale, flags, &sWindow, &sRenderer)) {
         Port_Log("SDL_CreateWindowAndRenderer: %s", SDL_GetError());
