@@ -172,6 +172,7 @@ set(WL4_LINK $<TARGET_OBJECTS:wl4_game_native>)
 if(NOT ANDROID)
     add_executable(wl4_headless
         port/src/main.c
+        port/src/audio_test.c
         port/src/bios_test.c
         port/src/input_script.c
         port/src/io_test.c

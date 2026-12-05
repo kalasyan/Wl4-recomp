@@ -86,6 +86,28 @@ static PORT_STATE struct {
     size_t ringRead, ringCount;
 } s;
 
+// The player's mix (audio.h): host settings, outside the machine state, so PortAudioReset and
+// save states leave them alone.
+static unsigned int sGroupGain[PORT_AUDIO_GROUP_COUNT] = { 256, 256 };
+static enum PortAudioGroup sPsgGroup[4];
+
+void PortAudioSetGroupVolume(enum PortAudioGroup group, unsigned int percent)
+{
+    if ((unsigned int)group < PORT_AUDIO_GROUP_COUNT)
+        sGroupGain[group] = (percent > 100 ? 100 : percent) * 256 / 100;
+}
+
+unsigned int PortAudioGroupGain(enum PortAudioGroup group)
+{
+    return (unsigned int)group < PORT_AUDIO_GROUP_COUNT ? sGroupGain[group] : 256;
+}
+
+void PortAudioSetPsgGroup(int channel, enum PortAudioGroup group)
+{
+    if (channel >= 0 && channel < 4 && (unsigned int)group < PORT_AUDIO_GROUP_COUNT)
+        sPsgGroup[channel] = group;
+}
+
 static const uint8_t kDuty[4][8] = {
     { 0, 0, 0, 0, 0, 0, 0, 1 },
     { 1, 0, 0, 0, 0, 0, 0, 1 },
@@ -365,7 +387,7 @@ static int16_t BlockDc(int side, int32_t in)
 static void Sample(void)
 {
     int32_t cycles = PORT_AUDIO_CYCLES_PER_SAMPLE;
-    int out[4], side;
+    int out[4], side, n;
     int32_t mixed[2];
 
     s.sequencerTimer -= cycles;
@@ -379,11 +401,16 @@ static void Sample(void)
     out[2] = WaveOutput(cycles);
     out[3] = NoiseOutput(cycles);
     UpdateStatus();
+    for (n = 0; n < 4; n++) {
+        unsigned int gain = sGroupGain[sPsgGroup[n]];
+
+        if (gain != 256)
+            out[n] = (int)((out[n] * (int)gain) >> 8);
+    }
 
     for (side = 0; side < 2; side++) {  // left, right
         unsigned int pan = side == 0 ? s.nr51 >> 4 : s.nr51, volume = side == 0 ? s.nr50 >> 4 : s.nr50;
         int32_t psg = 0, value;
-        int n;
 
         for (n = 0; n < 4; n++)
             if (pan & (1u << n))

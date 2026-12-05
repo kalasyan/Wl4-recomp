@@ -453,6 +453,7 @@ static void ApplyVideoConfig(void)
     UpdateDisplaySync();
     if (sAudio)
         SDL_SetAudioStreamGain(sAudio, sConfig.volume / 100.0f);
+    PortAudioSetGroupVolume(PORT_AUDIO_MUSIC, (unsigned int)sConfig.musicVolume);
 }
 
 // The LCD/CRT effect. The game is drawn k times its size into sEffectTarget

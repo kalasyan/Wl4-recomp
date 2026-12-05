@@ -101,6 +101,7 @@ typedef struct PortConfig {
     int secondScreen; // PORT_SCREEN2_* (port_screen2.h): AYN Thor's lower screen, a window on PC
     // [audio]
     int volume; // percent, 0 = muted
+    int musicVolume; // percent of the music players' level, 0 = no music
     // [input]
     int touchControls;
     int touchOpacity; // percent

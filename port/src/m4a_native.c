@@ -6,6 +6,7 @@
 
 #include <string.h>
 
+#include "port/audio.h"
 #include "port/gba_io.h"
 
 // The template in the ROM holds GBA addresses, which is what the jump table in GBA RAM holds.
@@ -69,6 +70,46 @@ static void MixSample(s8 *out, s32 sample, u32 volume)
     *out = (s8)(*out + (((s32)volume * sample) >> 8));
 }
 
+// --- The player's mix: which music player a channel plays for ---------------------------
+//
+// The game starts every sound with m4aSongNumStart, which plays song n on music player
+// gSongTable[n].ms (src/m4a.c m4aSongNumStart). gMPlayTable has 8 players (gNumMusicPlayers,
+// port/generated/gba_symbols.s). By the song table in the ROM (0x098028, 819 songs) and the
+// game's own calls:
+//   0     the stage and boss themes, the shops (BGM_HALL_OF_HIEROGLYPHS, BGM_BOSS, BGM_ITEM_SHOP;
+//         src/boss_pause.c sets it to the room's music volume)
+//   1     the second music layer: BGM_HURRY_UP, BGM_BOSS_CORRIDOR, BGM_PINK_ROOM_2 (its tempo
+//         follows player 0: src/sprite_ai/dominoes.c, src/wario/normal.c)
+//   2     menu, passage and cutscene music, jingles and fanfares (BGM_LEVEL_SELECT,
+//         BGM_SOUND_ROOM, SE_RESULTS_START; src/stage_results.c and src/passage_screen.c fade it
+//         out with the screen)
+//   3-6   sound effects (src/pause_screen.c stops and resumes exactly these on pause)
+//   7     Wario's voice and the pause sound (src/voice_set.c)
+#define MUSIC_PLAYER_COUNT 3
+
+// The group of the music player whose tracks hold a track (a GBA address).
+static enum PortAudioGroup TrackGroup(u32 track)
+{
+    u32 i;
+
+    for (i = 0; i < NUM_MUSIC_PLAYERS; i++) {
+        u32 first = (u32)(uintptr_t)GP(gMPlayTable[i].track);
+
+        if (track >= first && track < first + gMPlayTable[i].unk_8 * sizeof(struct MusicPlayerTrack))
+            return i < MUSIC_PLAYER_COUNT ? PORT_AUDIO_MUSIC : PORT_AUDIO_EFFECTS;
+    }
+    return PORT_AUDIO_EFFECTS;
+}
+
+// A channel's mix volume (out of 256) for the player's group volumes; 256 leaves it as the game
+// set it.
+static u32 TrackGain(u32 track)
+{
+    if (PortAudioGroupGain(PORT_AUDIO_MUSIC) == 256 && PortAudioGroupGain(PORT_AUDIO_EFFECTS) == 256)
+        return 256;
+    return PortAudioGroupGain(TrackGroup(track));
+}
+
 void SoundMain(void)
 {
     struct SoundInfo *soundInfo = GP(SOUND_INFO_PTR);
@@ -87,6 +128,15 @@ void SoundMain(void)
         ((void (*)(struct MusicPlayerInfo *))PortGbaFunctionToNative(soundInfo->func))(
             (struct MusicPlayerInfo *)(uintptr_t)soundInfo->intp);
     GF(soundInfo->CgbSound)();
+    {
+        struct CgbChannel *cgb = GP(soundInfo->cgbChans);
+        int ch;
+
+        if (cgb != NULL)
+            for (ch = 0; ch < 4; ch++)
+                if (cgb[ch].sf & CHANNEL_ON)
+                    PortAudioSetPsgGroup(ch, TrackGroup(cgb[ch].tp));
+    }
 
     // The part of the buffer that the FIFO DMA plays in pcmDmaCounter frames.
     samples = soundInfo->pcmSamplesPerVBlank;
@@ -145,7 +195,7 @@ void SoundMain(void)
         s32 loopLength, words, count;
         const s8 *pos;
         s8 *out;
-        u32 status, envelope;
+        u32 status, envelope, gain, er, el;
 
         if (maxLines != 0 && LinesSinceVBlank() >= maxLines)
             break;
@@ -216,6 +266,14 @@ void SoundMain(void)
         envelope = (soundInfo->masterVolume + 1) * envelope >> 4;
         chan->er = chan->rightVolume * envelope >> 8;
         chan->el = chan->leftVolume * envelope >> 8;
+        // The player's mix scales what goes into the buffer, never the channel's own state.
+        er = chan->er;
+        el = chan->el;
+        gain = TrackGain((u32)(uintptr_t)GP(chan->track));
+        if (gain != 256) {
+            er = er * gain >> 8;
+            el = el * gain >> 8;
+        }
 
         loopLength = status & 0x10;
         if (loopLength != 0) {
@@ -235,8 +293,8 @@ void SoundMain(void)
                 for (i = 0; i < 4; i++) {
                     s32 sample = *pos++;
 
-                    MixSample(out, sample, chan->er);
-                    MixSample(out + PCM_DMA_BUF_SIZE, sample, chan->el);
+                    MixSample(out, sample, er);
+                    MixSample(out + PCM_DMA_BUF_SIZE, sample, el);
                     out++;
                     if (--count == 0) {
                         if (loopLength == 0) {
@@ -260,8 +318,8 @@ void SoundMain(void)
                     s32 value = sample + ((s32)(fraction * (u32)delta) >> 23);
                     u32 advance;
 
-                    MixSample(out, value, chan->er);
-                    MixSample(out + PCM_DMA_BUF_SIZE, value, chan->el);
+                    MixSample(out, value, er);
+                    MixSample(out + PCM_DMA_BUF_SIZE, value, el);
                     out++;
                     fraction += step;
                     advance = fraction >> 23;

@@ -367,6 +367,13 @@ void PageSoundSpeed()
 
     if (ImGui::SliderInt("Volume", &cfg.volume, 0, 100, "%d %%"))
         sHost.applyConfig();
+    bool music = cfg.musicVolume > 0;
+    if (ImGui::Checkbox("Music", &music)) {
+        cfg.musicVolume = music ? 100 : 0;
+        sHost.applyConfig();
+    }
+    Hint("Off silences the music, jingles and fanfares everywhere. Sound effects and Wario's voice "
+         "keep their level.");
     ImGui::Spacing();
     ImGui::SeparatorText("Fast forward");
     if (ImGui::SliderInt("Speed", &cfg.fastForwardSpeed, 2, 10, "x%d"))
