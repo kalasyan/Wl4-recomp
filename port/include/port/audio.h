@@ -50,4 +50,7 @@ unsigned int PortAudioGroupGain(enum PortAudioGroup group);
 // The sound engine says which group a PSG channel (0-3) plays for, after each update.
 void PortAudioSetPsgGroup(int channel, enum PortAudioGroup group);
 
+// Mono output: PortAudioTake gives both sides the mean of left and right.
+void PortAudioSetMono(int mono);
+
 #endif  // GUARD_PORT_AUDIO_H

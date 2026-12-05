@@ -377,6 +377,12 @@ void PageSoundSpeed()
         sHost.applyConfig();
     Hint("Music includes the jingles and fanfares. Effects are everything else, Wario's voice too. "
          "Music at Off keeps the effects at their level.");
+    static const char* const kOutputs[] = { "Stereo", "Mono" };
+    int output = cfg.mono ? 1 : 0;
+    if (ImGui::Combo("Output", &output, kOutputs, 2)) {
+        cfg.mono = output == 1;
+        sHost.applyConfig();
+    }
     ImGui::Spacing();
     ImGui::SeparatorText("Fast forward");
     if (ImGui::SliderInt("Speed", &cfg.fastForwardSpeed, 2, 10, "x%d"))

@@ -90,6 +90,12 @@ static PORT_STATE struct {
 // save states leave them alone.
 static unsigned int sGroupGain[PORT_AUDIO_GROUP_COUNT] = { 256, 256 };
 static enum PortAudioGroup sPsgGroup[4];
+static int sMono;
+
+void PortAudioSetMono(int mono)
+{
+    sMono = mono != 0;
+}
 
 void PortAudioSetGroupVolume(enum PortAudioGroup group, unsigned int percent)
 {
@@ -457,6 +463,8 @@ size_t PortAudioTake(int16_t *frames, size_t maxFrames)
     while (n < maxFrames && s.ringCount != 0) {
         frames[n * 2] = s.ring[s.ringRead * 2];
         frames[n * 2 + 1] = s.ring[s.ringRead * 2 + 1];
+        if (sMono)
+            frames[n * 2] = frames[n * 2 + 1] = (int16_t)((frames[n * 2] + frames[n * 2 + 1]) >> 1);
         s.ringRead = (s.ringRead + 1) % RING_FRAMES;
         s.ringCount--;
         n++;

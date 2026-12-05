@@ -35,7 +35,7 @@ static void Usage(void)
             "  --mgba-colors blends colours as mGBA does, to compare with it.\n"
             "  --save keeps SRAM in FILE (an mGBA .sav).\n"
             "  --audio-at F:SETTING=VALUE sets the player's mix from frame F on, as the window's Sound\n"
-            "  page does: music=PERCENT or effects=PERCENT. Repeatable.\n"
+            "  page does: music=PERCENT, effects=PERCENT, mono=0|1. Repeatable.\n"
             "  --test-arm64 checks the AArch64 load/store emulation (alone).\n"
             "  --test-audio checks the player's sound mix (alone, no ROM).\n");
 }
@@ -156,9 +156,12 @@ static void GameEntry(void)
 
 #define MAX_AUDIO_CHANGES 32
 
+// A setting of the mix: a group's volume, or the output (MONO).
+#define AUDIO_SETTING_MONO PORT_AUDIO_GROUP_COUNT
+
 static struct AudioChange {
     unsigned int frame;
-    enum PortAudioGroup group;
+    unsigned int setting;  // an enum PortAudioGroup, or AUDIO_SETTING_MONO
     unsigned int value;
 } sAudioChanges[MAX_AUDIO_CHANGES];
 static int sAudioChangeCount;
@@ -168,10 +171,11 @@ static int AddAudioChange(const char *spec)
 {
     static const struct {
         const char *name;
-        enum PortAudioGroup group;
+        unsigned int setting, max;
     } kSettings[] = {
-        { "music", PORT_AUDIO_MUSIC },
-        { "effects", PORT_AUDIO_EFFECTS },
+        { "music", PORT_AUDIO_MUSIC, 100 },
+        { "effects", PORT_AUDIO_EFFECTS, 100 },
+        { "mono", AUDIO_SETTING_MONO, 1 },
     };
     struct AudioChange *c = &sAudioChanges[sAudioChangeCount];
     char name[16];
@@ -180,8 +184,8 @@ static int AddAudioChange(const char *spec)
     if (sAudioChangeCount == MAX_AUDIO_CHANGES || sscanf(spec, "%u:%15[a-z]=%u", &c->frame, name, &c->value) != 3)
         return -1;
     for (i = 0; i < sizeof(kSettings) / sizeof(kSettings[0]); i++)
-        if (strcmp(name, kSettings[i].name) == 0 && c->value <= 100) {
-            c->group = kSettings[i].group;
+        if (strcmp(name, kSettings[i].name) == 0 && c->value <= kSettings[i].max) {
+            c->setting = kSettings[i].setting;
             sAudioChangeCount++;
             return 0;
         }
@@ -194,8 +198,12 @@ static void ApplyAudioChanges(unsigned int frame)
     int i;
 
     for (i = 0; i < sAudioChangeCount; i++)
-        if (sAudioChanges[i].frame == frame)
-            PortAudioSetGroupVolume(sAudioChanges[i].group, sAudioChanges[i].value);
+        if (sAudioChanges[i].frame != frame)
+            continue;
+        else if (sAudioChanges[i].setting == AUDIO_SETTING_MONO)
+            PortAudioSetMono((int)sAudioChanges[i].value);
+        else
+            PortAudioSetGroupVolume((enum PortAudioGroup)sAudioChanges[i].setting, sAudioChanges[i].value);
 }
 
 // --- WAV output ---------------------------------------------------------------------------
@@ -396,7 +404,7 @@ int main(int argc, char **argv)
             savePath = argv[++i];
         else if (strcmp(argv[i], "--audio-at") == 0 && i + 1 < argc) {
             if (AddAudioChange(argv[++i])) {
-                fprintf(stderr, "--audio-at %s: expected F:music|effects=0-100\n", argv[i]);
+                fprintf(stderr, "--audio-at %s: expected F:music|effects=0-100 or F:mono=0|1\n", argv[i]);
                 return 2;
             }
         } else if (strcmp(argv[i], "--mgba-colors") == 0)

@@ -99,6 +99,20 @@ int PortAudioTest(void)
     Check(music.energy[0] * 10 > full.energy[0] * 4 && music.energy[0] * 10 < full.energy[0] * 6,
           "music at 50 % gives about half the level");
 
+    // Mono: a channel panned to the right only plays on both sides, the same in every frame.
+    SetVolumes(100, 100);
+    Play(&other, 0x01, PORT_AUDIO_EFFECTS);
+    Check(other.energy[0] == 0 && other.energy[1] > 0, "stereo keeps a right-only channel on the right");
+    PortAudioSetMono(1);
+    Play(&other, 0x01, PORT_AUDIO_EFFECTS);
+    PortAudioSetMono(0);
+    {
+        size_t i, same = 0;
+        for (i = 0; i < FRAMES; i++)
+            same += other.frames[i * 2] == other.frames[i * 2 + 1];
+        Check(same == FRAMES && other.energy[0] > 0, "mono gives left equal to right in every frame");
+    }
+
     SetVolumes(100, 100);
     printf("audio test: %s (music channel at 100 %%: %lld; left level)\n", sFailures ? "FAILED" : "PASS",
            full.energy[0]);
