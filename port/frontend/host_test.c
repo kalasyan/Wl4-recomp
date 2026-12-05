@@ -2,13 +2,14 @@
 //
 //   wl4_core_test ROM FRAMES [--input KEYS] [--save-at F] [--load-at F] [--shot F FILE.ppm]...
 //                 [--sram FILE.sav] [--sram-out FILE.sav] [--hash-ram]
-//                 [--canvas WxH] [--test-vram-ring]
+//                 [--canvas WxH | --canvas-at F WxH]... [--test-vram-ring]
 //   wl4_core_test --test-canvas
 //
 // --sram starts from a copy of an in-game save (it is never written); --sram-out writes the save
 // the game makes to FILE. --hash-ram adds a hash of the game's RAM (EWRAM, IWRAM, SRAM) to each
 // frame's line: the game state, which the picture size must never change. --canvas asks for a picture
-// of WxH pixels (the "Window" screen shape; port.h Port_WideSetSize). --test-canvas checks Port_CanvasSize, the canvas solver.
+// of WxH pixels from the start (the "Window" screen shape; port.h Port_WideSetSize), --canvas-at
+// from frame F on, to test resizing. --test-canvas checks Port_CanvasSize, the canvas solver.
 // --test-vram-ring streams a room's margins through the VRAM maps instead of drawing them from
 // the room's data (port/include/port/screen_shape.h), to measure the maps' limit.
 //
@@ -34,7 +35,8 @@ static unsigned long sSaveAt = ~0ul, sLoadAt = ~0ul;
 #define MAX_EVENTS 64
 static struct {
     unsigned long at;
-    const char* path;
+    const char* path;  // a shot, or NULL for a canvas change
+    int width, height; // canvas
 } sEvents[MAX_EVENTS];
 static int sEventCount;
 static const char* sSramPath;
@@ -82,6 +84,10 @@ bool Port_HostPresent(const uint32_t* abgr, int width, int height)
     for (int e = 0; e < sEventCount; e++) {
         if (Port_FrameCount() != sEvents[e].at)
             continue;
+        if (!sEvents[e].path) {
+            Port_WideSetSize(sEvents[e].width, sEvents[e].height);
+            continue;
+        }
         FILE* f = fopen(sEvents[e].path, "wb");
         if (f) {
             fprintf(f, "P6\n%d %d\n255\n", width, height);
@@ -242,7 +248,7 @@ int main(int argc, char** argv)
         return TestCanvas();
     if (argc < 3) {
         fprintf(stderr, "usage: wl4_core_test ROM FRAMES [--input KEYS] [--save-at F] [--load-at F] "
-                        "[--shot F FILE.ppm]... [--sram FILE.sav] [--canvas WxH]\n"
+                        "[--shot F FILE.ppm]... [--sram FILE.sav] [--canvas WxH | --canvas-at F WxH]...\n"
                         "       wl4_core_test --test-canvas\n");
         return 2;
     }
@@ -273,6 +279,11 @@ int main(int argc, char** argv)
             if (!ParseSize(argv[++i], &w, &h))
                 return 2;
             Port_WideSetSize(w, h);
+        } else if (strcmp(argv[i], "--canvas-at") == 0 && i + 2 < argc && sEventCount < MAX_EVENTS) {
+            sEvents[sEventCount].at = strtoul(argv[++i], NULL, 10);
+            if (!ParseSize(argv[++i], &sEvents[sEventCount].width, &sEvents[sEventCount].height))
+                return 2;
+            sEvents[sEventCount++].path = NULL;
         } else {
             fprintf(stderr, "unknown option %s\n", argv[i]);
             return 2;

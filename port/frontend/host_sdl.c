@@ -1611,6 +1611,9 @@ bool Port_HostPresent(const uint32_t* abgr, int width, int height)
     }
     memcpy(sLastFrame, abgr, (size_t)width * height * sizeof(uint32_t));
     SDL_UpdateTexture(sTexture, NULL, abgr, width * (int)sizeof(uint32_t));
+    // The "window" screen shape follows the window (the next frame uses it).
+    if (sConfig.widescreen == PORT_WIDE_WINDOW)
+        AskCanvas();
     sFrameShownNs = SDL_GetTicksNS();
     DrawScene(true, sBlendActive ? PortPacing_BlendAlpha(sFrameShownNs + sRefreshNs, sFrameShownNs, GBA_FRAME_NS)
                                  : 1.0f);
