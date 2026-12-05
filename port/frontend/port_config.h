@@ -102,6 +102,7 @@ typedef struct PortConfig {
     // [audio]
     int volume; // percent, 0 = muted
     int musicVolume; // percent of the music players' level, 0 = no music
+    int effectsVolume; // percent of the sound effects' level (everything that is not music)
     // [input]
     int touchControls;
     int touchOpacity; // percent

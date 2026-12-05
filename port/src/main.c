@@ -35,7 +35,7 @@ static void Usage(void)
             "  --mgba-colors blends colours as mGBA does, to compare with it.\n"
             "  --save keeps SRAM in FILE (an mGBA .sav).\n"
             "  --audio-at F:SETTING=VALUE sets the player's mix from frame F on, as the window's Sound\n"
-            "  page does: music=PERCENT. Repeatable.\n"
+            "  page does: music=PERCENT or effects=PERCENT. Repeatable.\n"
             "  --test-arm64 checks the AArch64 load/store emulation (alone).\n"
             "  --test-audio checks the player's sound mix (alone, no ROM).\n");
 }
@@ -171,6 +171,7 @@ static int AddAudioChange(const char *spec)
         enum PortAudioGroup group;
     } kSettings[] = {
         { "music", PORT_AUDIO_MUSIC },
+        { "effects", PORT_AUDIO_EFFECTS },
     };
     struct AudioChange *c = &sAudioChanges[sAudioChangeCount];
     char name[16];
@@ -395,7 +396,7 @@ int main(int argc, char **argv)
             savePath = argv[++i];
         else if (strcmp(argv[i], "--audio-at") == 0 && i + 1 < argc) {
             if (AddAudioChange(argv[++i])) {
-                fprintf(stderr, "--audio-at %s: expected F:music=0-100\n", argv[i]);
+                fprintf(stderr, "--audio-at %s: expected F:music|effects=0-100\n", argv[i]);
                 return 2;
             }
         } else if (strcmp(argv[i], "--mgba-colors") == 0)

@@ -86,6 +86,13 @@ int PortAudioTest(void)
     Play(&other, 0x11, PORT_AUDIO_EFFECTS);
     Check(SameFrames(&other, &full), "music at 0 % leaves an effects channel sample-identical");
 
+    // Effects off silences an effects channel, and leaves a music channel as it was.
+    SetVolumes(100, 0);
+    Play(&other, 0x11, PORT_AUDIO_EFFECTS);
+    Check(other.energy[0] == 0 && other.energy[1] == 0, "effects at 0 % silence an effects channel");
+    Play(&music, 0x11, PORT_AUDIO_MUSIC);
+    Check(SameFrames(&music, &full), "effects at 0 % leave a music channel sample-identical");
+
     // Half volume roughly halves the level.
     SetVolumes(50, 100);
     Play(&music, 0x11, PORT_AUDIO_MUSIC);
