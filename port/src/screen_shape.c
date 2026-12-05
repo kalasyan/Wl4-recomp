@@ -1,8 +1,8 @@
 // The game's side of a picture larger than the GBA screen (port/include/port/ppu.h, the
 // frontend's "Window" screen shape). Compiled with the game's layouts, like rumble_snapshot.c.
 //
-// - Rooms (the game screen and the attract demo) show more of the world around the GBA screen;
-//   everything else keeps the GBA frame, centred, with void (black) margins.
+// - Every screen of the game is classed (kScreens): rooms show more of the world around the GBA
+//   screen; everything else keeps the GBA frame, centred, with void (black) margins.
 // - A room's margins come from the room's own tile data (gBackgroundInfo, the same blocks the
 //   game streams into VRAM), not from VRAM: the 512x256 VRAM maps only hold the GBA screen and
 //   a few blocks around it, and a wide canvas would read past them (NOTES.md: measured).
@@ -29,6 +29,58 @@
 #define BLOCK 16       // a room block is 16x16 pixels: 2x2 map entries
 #define STREAMED 0x10  // RoomHeader.bgNParam: the layer is streamed from room data (scrolling.c)
 
+// Every screen of the game, by gMainGameMode. Reviewed against src/main.c's mode switch and the
+// survey's 2D parts table (NOTES.md). A screen missing here is unclassed: the test fails
+// (PortScreenShapeTest, wl4_headless --test-screens), and at run time it keeps the GBA frame.
+static const struct PortScreen kScreens[GM_MAX] = {
+    [GM_CUTSCENE] = { "cutscene", PORT_SCREEN_FULL,
+                      "intro logos (affine zoom), title, opening and ending films, Mode 4 bitmap scenes" },
+    [GM_STAGE_SELECT] = { "stage-select", PORT_SCREEN_MENU,
+                          "passage map and level menus; window 0 already narrows the passage map" },
+    [GM_GAME_SCREEN] = { "room", PORT_SCREEN_ROOM, "levels, boss rooms; the door vortex is Mode 1 and keeps the frame" },
+    [GM_SOFT_RESET] = { "soft-reset", PORT_SCREEN_FULL, "a few frames of fade to the intro" },
+    [GM_PAUSE] = { "pause", PORT_SCREEN_MENU, "pause menu, its own screen (not drawn over the room)" },
+    [GM_QUIT] = { "quit", PORT_SCREEN_MENU, "quit confirmation, part of the pause screen" },
+    [GM_MINIGAMES] = { "minigames", PORT_SCREEN_MENU, "minigame shop and the minigames, fixed 240x160 playfields" },
+    [GM_ITEM_SHOP] = { "item-shop", PORT_SCREEN_MENU, "item shop before a boss" },
+    [GM_DEMO] = { "demo", PORT_SCREEN_ROOM, "attract-mode demo: the room code with recorded input" },
+    [GM_FILE_SELECT] = { "file-select", PORT_SCREEN_MENU, "file select and difficulty" },
+    [GM_SAVE_RESET] = { "save-reset", PORT_SCREEN_MENU, "erase-data screen" },
+    [GM_11] = { "mode-11", PORT_SCREEN_FULL, "set when leaving a course for the ending (no case in AgbMain)" },
+    [GM_CREDITS] = { "credits", PORT_SCREEN_FULL, "credits and their bitmap pictures" },
+};
+
+const struct PortScreen *PortScreenShapeScreen(int mode)
+{
+    if (mode < 0 || mode >= GM_MAX || kScreens[mode].cls == PORT_SCREEN_UNCLASSED)
+        return NULL;
+    return &kScreens[mode];
+}
+
+int PortScreenShapeTest(void)
+{
+    int mode, failed = 0;
+
+    for (mode = 0; mode < GM_MAX; mode++) {
+        const struct PortScreen *screen = PortScreenShapeScreen(mode);
+        if (!screen) {
+            printf("screen shape: game mode %d is unclassed\n", mode);
+            failed = 1;
+        } else {
+            printf("screen shape: mode %2d %-13s %-5s %s\n", mode, screen->name,
+                   screen->cls == PORT_SCREEN_ROOM ? "room" : screen->cls == PORT_SCREEN_MENU ? "menu" : "full",
+                   screen->why);
+        }
+    }
+    // A mode past the table must count as unclassed, as a new one would.
+    if (PortScreenShapeScreen(GM_MAX) != NULL) {
+        printf("screen shape: mode %d past the table is not unclassed\n", GM_MAX);
+        failed = 1;
+    }
+    printf("screen shape: %s\n", failed ? "FAIL" : "PASS");
+    return failed;
+}
+
 // --- The world in the margins ------------------------------------------------------------------
 
 struct Layer {
@@ -42,6 +94,7 @@ static int sLayerOfBg[4];  // the streamed room layer each background shows, or 
 static const u16 *sBlockTiles;
 static int sWorldX, sWorldY;   // the room pixel at the GBA screen's top left
 static int sWorldW, sWorldH;   // the room's size in pixels (layer 1, the main layer)
+static unsigned int sWarned;
 
 // From a 9-bit scroll register and the camera it came from, the camera as drawn (the register
 // also holds the screen shake and per-line effects).
@@ -129,22 +182,28 @@ static void StreamMarginsToVram(int bg, int marginX, int marginY)
     }
 }
 
-// Rooms: the game screen, and the attract demo, which runs the same code.
-static int InRoom(void)
+static const struct PortScreen *CurrentScreen(void)
 {
-    return gMainGameMode == GM_GAME_SCREEN || gMainGameMode == GM_DEMO;
+    const struct PortScreen *screen = PortScreenShapeScreen(gMainGameMode);
+
+    if (!screen && sWarned != (unsigned int)gMainGameMode + 1) {
+        fprintf(stderr, "screen shape: unclassed game mode %d keeps the GBA frame\n", gMainGameMode);
+        sWarned = (unsigned int)gMainGameMode + 1;
+    }
+    return screen;
 }
 
 void PortScreenShapeFrame(struct PortPpuMargins *margins)
 {
     static const u16 *const kX[3] = { &gBg0XPosition, &gBg1XPosition, &gBg2XPosition };
     static const u16 *const kY[3] = { &gBg0YPosition, &gBg1YPosition, &gBg2YPosition };
+    const struct PortScreen *screen = CurrentScreen();
     const struct BackgroundInfo *info = &gBackgroundInfo;
     const u8 params[3] = { gCurrentRoomHeader.bg0Param, gCurrentRoomHeader.bg1Param, gCurrentRoomHeader.bg2Param };
     int n, mainBg = -1;
 
     margins->show = 0;
-    if (!InRoom() || (PortIoRead16(SS_DISPCNT) & 7) != 0)
+    if (!screen || screen->cls != PORT_SCREEN_ROOM || (PortIoRead16(SS_DISPCNT) & 7) != 0)
         return;
     sLayers[0].blocks = GP(info->pBg0Data), sLayers[0].width = info->bg0Width, sLayers[0].height = info->bg0Height;
     sLayers[1].blocks = GP(info->pBg1Data), sLayers[1].width = info->bg1Width, sLayers[1].height = info->bg1Height;

@@ -4,6 +4,26 @@
 // The game's screens on a picture larger than the GBA screen (port/src/screen_shape.c; the
 // margins themselves are port/include/port/ppu.h's).
 
+// How a screen uses a larger picture (the recomp baseline's A6 classes).
+enum PortScreenClass {
+    PORT_SCREEN_UNCLASSED,
+    PORT_SCREEN_ROOM,  // the world: more of it in the margins; the HUD docks to the edges
+    PORT_SCREEN_MENU,  // a menu: the GBA frame, centred, black around it
+    PORT_SCREEN_FULL,  // a full-screen picture or film: the GBA frame, centred, black around it
+};
+
+struct PortScreen {
+    const char *name;
+    int cls;          // PORT_SCREEN_*
+    const char *why;  // what the screen is, and why it has its class
+};
+
+// The class of a game mode (gMainGameMode), or NULL if it has none.
+const struct PortScreen *PortScreenShapeScreen(int mode);
+
+// Prints the screens table; returns nonzero if a game mode is unclassed.
+int PortScreenShapeTest(void);
+
 // Called by DrawGameplayHudOam (src/hud.c) once it has written the HUD to OAM slots 0 to
 // slots - 1.
 void PortScreenShapeHud(unsigned int slots);
