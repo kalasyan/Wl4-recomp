@@ -792,8 +792,9 @@ static void Compose(uint32_t *row, uint16_t dispcnt, const int *drawn)
         int first1 = 0, second2 = 0;
 
         // The two topmost layers. A sprite goes in front of the backgrounds of its priority.
-        // A void pixel has only the backdrop, black.
-        if (sVoid[x])
+        // A void pixel has no backgrounds and a black backdrop; on a screen that keeps the GBA
+        // frame it has no sprites either (in a room the HUD and the world's sprites stay).
+        if (sVoid[x] && !sMargins.show)
             count = 2, layers[0] = layers[1] = LAYER_BACKDROP;
         for (p = 0; p < 4 && count < 2; p++) {
             if (sObjPriority[x] == p && (sObjColor[x] & OPAQUE) && (control & (1u << LAYER_OBJ)))
@@ -887,7 +888,7 @@ static uint32_t *Row(int line)
 }
 
 // Which pixels of a line of a larger canvas are void (ppu.h): margin pixels the game leaves
-// empty.
+// empty, or that lie outside its world.
 static void MarkVoid(int line)
 {
     int marginLine = line < 0 || line >= HEIGHT, x;
@@ -896,7 +897,7 @@ static void MarkVoid(int line)
         if (!marginLine && x >= 0 && x < WIDTH)
             sVoid[x] = 0;
         else
-            sVoid[x] = !sMargins.show;
+            sVoid[x] = !sMargins.show || (sMargins.inWorld && !sMargins.inWorld(x, line));
     }
 }
 

@@ -6,6 +6,7 @@
 // - A room's margins come from the room's own tile data (gBackgroundInfo, the same blocks the
 //   game streams into VRAM), not from VRAM: the 512x256 VRAM maps only hold the GBA screen and
 //   a few blocks around it, and a wide canvas would read past them (NOTES.md: measured).
+// - Outside the room's tile data the margins are void: black, for every layer.
 #include "main.h"
 #include "global_data.h"
 #include "background_registers.h"
@@ -37,6 +38,8 @@ struct Layer {
 static struct Layer sLayers[3];
 static int sLayerOfBg[4];  // the streamed room layer each background shows, or -1
 static const u16 *sBlockTiles;
+static int sWorldX, sWorldY;   // the room pixel at the GBA screen's top left
+static int sWorldW, sWorldH;   // the room's size in pixels (layer 1, the main layer)
 
 // From a 9-bit scroll register and the camera it came from, the camera as drawn (the register
 // also holds the screen shake and per-line effects).
@@ -44,6 +47,13 @@ static int Unwrap(unsigned int reg, int camera)
 {
     int delta = (int)((reg - (unsigned int)camera) & 0x1FF);
     return camera + (delta >= 256 ? delta - 512 : delta);
+}
+
+static int InWorld(int x, int y)
+{
+    x += sWorldX;
+    y += sWorldY;
+    return x >= 0 && y >= 0 && x < sWorldW && y < sWorldH;
 }
 
 static int Entry(int bg, unsigned int hofs, unsigned int vofs, int x, int y)
@@ -156,7 +166,12 @@ void PortScreenShapeFrame(struct PortPpuMargins *margins)
     }
     if (mainBg < 0)
         return;
+    sWorldW = sLayers[1].width * BLOCK;
+    sWorldH = sLayers[1].height * BLOCK;
+    sWorldX = Unwrap(PortIoRead16(SS_BG0HOFS + 4 * mainBg) & 0x1FF, gBg1XPosition >> 2);
+    sWorldY = Unwrap(PortIoRead16(SS_BG0HOFS + 4 * mainBg + 2) & 0x1FF, gBg1YPosition >> 2);
     margins->show = 1;
+    margins->inWorld = InWorld;
     margins->entry = Entry;
     if (sVramRing) {
         for (n = 0; n < 4; n++)

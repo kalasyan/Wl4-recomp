@@ -42,8 +42,11 @@ struct PortPpuMargins {
     // Set by the PPU before it asks: this frame's margins, per side.
     int marginX, marginY;
     // 0: every margin pixel is void and shows only a black backdrop (screens that keep the GBA
-    // frame). Blending and brightness (fades, flashes) apply to void pixels.
+    // frame). Otherwise void pixels (outside the world) have no backgrounds and a black backdrop,
+    // with the sprites over them. Blending and brightness (fades, flashes) apply to void pixels.
     int show;
+    // Whether the screen pixel (x, y) lies inside the world; void if not. NULL: everywhere.
+    int (*inWorld)(int x, int y);
     // The map entry of text background `bg` at the screen pixel (x, y) of a margin, given the
     // background's scroll registers: an entry (0-0xFFFF), PORT_PPU_ENTRY_NONE for a transparent
     // pixel, or PORT_PPU_ENTRY_VRAM to read the VRAM map as the GBA would (it wraps). NULL: VRAM.
