@@ -4,12 +4,16 @@
 //                 [--sram FILE.sav] [--sram-out FILE.sav] [--hash-ram]
 //                 [--canvas WxH | --canvas-at F WxH]... [--test-vram-ring]
 //   wl4_core_test --test-canvas
+//   wl4_core_test --plan-hud DIR
 //
 // --sram starts from a copy of an in-game save (it is never written); --sram-out writes the save
 // the game makes to FILE. --hash-ram adds a hash of the game's RAM (EWRAM, IWRAM, SRAM) to each
 // frame's line: the game state, which the picture size must never change. --canvas asks for a picture
 // of WxH pixels from the start (the "Window" screen shape; port.h Port_WideSetSize), --canvas-at
 // from frame F on, to test resizing. --test-canvas checks Port_CanvasSize, the canvas solver.
+// --plan-hud draws the docked gameplay HUD (port/src/screen_shape.c) on the canvas of every
+// shape of the recomp ladder, as boxes, to DIR/plan-WxH.ppm (one canvas pixel per pixel), with
+// the same solver and dock rule the game uses: the layout checked before any game run.
 // --test-vram-ring streams a room's margins through the VRAM maps instead of drawing them from
 // the room's data (port/include/port/screen_shape.h), to measure the maps' limit.
 //
@@ -27,6 +31,7 @@
 #include "port/frame.h"
 #include "port/input_script.h"
 #include "port/gba_memory.h"
+#include "port/ppu.h"
 #include "port/screen_shape.h"
 
 static const char* sRomPath;
@@ -237,6 +242,84 @@ static int TestCanvas(void)
     return failed;
 }
 
+// The gameplay HUD as DrawGameplayHudOam (src/hud.c) places it on the GBA screen: x, y, width,
+// height and group colour. Normal rooms show the hearts and the coin counter; boss rooms the
+// hearts (smaller) and the boss gauge in the coin counter's place. Both sets are drawn, the gauge
+// over the counter.
+static const struct {
+    const char* piece;
+    int x, y, w, h;
+    uint32_t color;
+} kHudPieces[] = {
+    { "hearts", 9, 6, 32, 16, 0xFF3030E0u },     { "hearts", 41, 6, 32, 16, 0xFF3030E0u },
+    { "coins", 179, 6, 8, 8, 0xFF30D0E0u },      { "coins", 188, 6, 16, 8, 0xFF30D0E0u },
+    { "coins", 204, 6, 32, 8, 0xFF30D0E0u },     { "boss gauge", 161, 6, 32, 8, 0xFFE09030u },
+    { "boss gauge", 193, 6, 32, 8, 0xFFE09030u }, { "boss gauge", 225, 6, 16, 8, 0xFFE09030u },
+};
+
+static void Fill(uint32_t* px, int w, int h, int x0, int y0, int bw, int bh, uint32_t color)
+{
+    for (int y = y0; y < y0 + bh; y++)
+        for (int x = x0; x < x0 + bw; x++)
+            if (x >= 0 && y >= 0 && x < w && y < h)
+                px[y * w + x] = color;
+}
+
+static int PlanHud(const char* dir)
+{
+    static const int kLadder[][2] = {
+        { 1920, 1080 }, { 2688, 1216 }, { 1600, 1200 }, { 1240, 1080 }, { 2560, 1080 }, { 5120, 1440 },
+        { 640, 480 },   { 3840, 2160 }, { 1080, 1920 }, { 1337, 777 },  { 1440, 960 },
+    };
+    int failed = 0;
+
+    for (size_t i = 0; i < sizeof(kLadder) / sizeof(kLadder[0]); i++) {
+        int w = GBA_SCREEN_WIDTH, h = GBA_SCREEN_HEIGHT;
+        Port_CanvasSize(kLadder[i][0], kLadder[i][1], false, 0, &w, &h);
+        const int mx = (w - GBA_SCREEN_WIDTH) / 2, my = (h - GBA_SCREEN_HEIGHT) / 2;
+        uint32_t* px = calloc((size_t)w * h, sizeof(*px));
+        char path[1024];
+        if (!px)
+            return 1;
+        Fill(px, w, h, 0, 0, w, h, 0xFF202020u);                                       // margins
+        Fill(px, w, h, mx, my, GBA_SCREEN_WIDTH, GBA_SCREEN_HEIGHT, 0xFF505050u);      // GBA screen
+        for (size_t p = 0; p < sizeof(kHudPieces) / sizeof(kHudPieces[0]); p++) {
+            const unsigned char dock = PortScreenShapeDockFor(kHudPieces[p].x, kHudPieces[p].y, kHudPieces[p].w,
+                                                              kHudPieces[p].h);
+            int x = kHudPieces[p].x + mx, y = kHudPieces[p].y + my;
+            x += (dock & PORT_PPU_DOCK_LEFT) ? -mx : (dock & PORT_PPU_DOCK_RIGHT) ? mx : 0;
+            y += (dock & PORT_PPU_DOCK_TOP) ? -my : (dock & PORT_PPU_DOCK_BOTTOM) ? my : 0;
+            // Nothing becomes unreachable: every piece stays on the canvas as far as it is on the
+            // GBA screen (the boss gauge's last piece overhangs the GBA screen's right edge by one
+            // pixel in the game itself).
+            const int gbaOver = kHudPieces[p].x + kHudPieces[p].w > GBA_SCREEN_WIDTH
+                                    ? kHudPieces[p].x + kHudPieces[p].w - GBA_SCREEN_WIDTH
+                                    : 0;
+            const bool inside = x >= 0 && y >= 0 && x + kHudPieces[p].w - gbaOver <= w && y + kHudPieces[p].h <= h;
+            Fill(px, w, h, x, y, kHudPieces[p].w, kHudPieces[p].h, kHudPieces[p].color);
+            printf("plan %4dx%-4d canvas %dx%d: %-10s at %3d,%3d dock %s%s %s\n", kLadder[i][0], kLadder[i][1], w,
+                   h, kHudPieces[p].piece, x, y, (dock & PORT_PPU_DOCK_LEFT) ? "left" : "right",
+                   (dock & PORT_PPU_DOCK_TOP) ? "-top" : "-bottom", inside ? "ok" : "CLIPPED");
+            failed |= !inside;
+        }
+        snprintf(path, sizeof(path), "%s/plan-%dx%d.ppm", dir, kLadder[i][0], kLadder[i][1]);
+        FILE* f = fopen(path, "wb");
+        if (!f) {
+            free(px);
+            return 1;
+        }
+        fprintf(f, "P6\n%d %d\n255\n", w, h);
+        for (int k = 0; k < w * h; k++) {
+            const uint8_t rgb[3] = { (uint8_t)px[k], (uint8_t)(px[k] >> 8), (uint8_t)(px[k] >> 16) };
+            fwrite(rgb, 1, 3, f);
+        }
+        fclose(f);
+        free(px);
+    }
+    printf("hud plan: %s\n", failed ? "FAIL" : "PASS");
+    return failed;
+}
+
 static bool ParseSize(const char* text, int* w, int* h)
 {
     return sscanf(text, "%dx%d", w, h) == 2 && *w > 0 && *h > 0;
@@ -246,6 +329,8 @@ int main(int argc, char** argv)
 {
     if (argc == 2 && strcmp(argv[1], "--test-canvas") == 0)
         return TestCanvas();
+    if (argc == 3 && strcmp(argv[1], "--plan-hud") == 0)
+        return PlanHud(argv[2]);
     if (argc < 3) {
         fprintf(stderr, "usage: wl4_core_test ROM FRAMES [--input KEYS] [--save-at F] [--load-at F] "
                         "[--shot F FILE.ppm]... [--sram FILE.sav] [--canvas WxH | --canvas-at F WxH]...\n"

@@ -37,6 +37,12 @@ void PortPpuReset(enum PortPpuColors colors);
 // GBA frame leave them void, and rooms fill them from the room's own tile data, which has no
 // size limit, instead of from the 512x256 VRAM maps.
 
+// Bits of PortPpuMargins.objDock: a sprite moved by the margin to the picture's edge.
+#define PORT_PPU_DOCK_LEFT 1
+#define PORT_PPU_DOCK_RIGHT 2
+#define PORT_PPU_DOCK_TOP 4
+#define PORT_PPU_DOCK_BOTTOM 8
+
 // The game's answer for one frame, asked before its first line.
 struct PortPpuMargins {
     // Set by the PPU before it asks: this frame's margins, per side.
@@ -63,9 +69,12 @@ void PortPpuSetCanvas(int width, int height);
 int PortPpuFrameWidth(void);
 int PortPpuFrameHeight(void);
 
-// Provided by the game side (port/src/screen_shape.c): fills in the margins for the frame
-// about to be drawn.
+// Provided by the game side (port/src/screen_shape.c). PortScreenShapeFrame fills in the
+// margins for the frame about to be drawn; PortScreenShapeDock gives, at the end of a frame,
+// the dock bits of each of the 128 sprites the next frame shows (the OAM the VBlank handler is
+// about to copy).
 void PortScreenShapeFrame(struct PortPpuMargins *margins);
+void PortScreenShapeDock(unsigned char dock[128]);
 
 // Called at the start of each line's HBlank (0-227): draws lines 0-159, and finishes the
 // frame at line 160.

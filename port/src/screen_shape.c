@@ -7,9 +7,11 @@
 //   game streams into VRAM), not from VRAM: the 512x256 VRAM maps only hold the GBA screen and
 //   a few blocks around it, and a wide canvas would read past them (NOTES.md: measured).
 // - Outside the room's tile data the margins are void: black, for every layer.
+// - The gameplay HUD (DrawGameplayHudOam) docks to the edges of the picture.
 #include "main.h"
 #include "global_data.h"
 #include "background_registers.h"
+#include "oam.h"
 #include "port/gba_io.h"
 #include "port/ppu.h"
 #include "port/screen_shape.h"
@@ -178,5 +180,50 @@ void PortScreenShapeFrame(struct PortPpuMargins *margins)
             if (sLayerOfBg[n] >= 0)
                 StreamMarginsToVram(n, margins->marginX, margins->marginY);
         margins->entry = FromVram;
+    }
+}
+
+// --- The HUD ------------------------------------------------------------------------------------
+
+static const u8 kObjSize[16][2] = {
+    { 8, 8 },  { 16, 16 }, { 32, 32 }, { 64, 64 }, { 16, 8 }, { 32, 8 }, { 32, 16 }, { 64, 32 },
+    { 8, 16 }, { 8, 32 },  { 16, 32 }, { 32, 64 }, { 0, 0 },  { 0, 0 }, { 0, 0 },   { 0, 0 },
+};
+
+static unsigned int sHudSlots;  // OAM slots 0 to sHudSlots - 1 hold the HUD, in the step below
+static u8 sHudStep;             // gMainTimer of the step that drew it
+
+void PortScreenShapeHud(unsigned int slots)
+{
+    sHudSlots = slots <= MAX_OAM_SLOTS ? slots : MAX_OAM_SLOTS;
+    sHudStep = gMainTimer;
+}
+
+unsigned char PortScreenShapeDockFor(int x, int y, int width, int height)
+{
+    // Each piece docks by where it rests on the GBA screen: the left half to the left edge, the
+    // right half to the right; the top half to the top edge, the bottom half to the bottom.
+    return (unsigned char)((x + width / 2 < GBA_WIDTH / 2 ? PORT_PPU_DOCK_LEFT : PORT_PPU_DOCK_RIGHT) |
+                           (y + height / 2 < GBA_HEIGHT / 2 ? PORT_PPU_DOCK_TOP : PORT_PPU_DOCK_BOTTOM));
+}
+
+void PortScreenShapeDock(unsigned char dock[128])
+{
+    unsigned int i;
+
+    memset(dock, 0, 128);
+    // The HUD is in the OAM buffer only if this step drew it (gMainGameMode may already name the
+    // next screen, the pause menu, while the buffer still holds the room).
+    if (sHudStep != gMainTimer || sHudSlots == 0)
+        return;
+    for (i = 0; i < sHudSlots; i++) {
+        const u16 *oam = (const u16 *)&gOamBuffer[i];
+        const u8 *size = kObjSize[(oam[0] >> 14) * 4 + (oam[1] >> 14)];
+        int x = oam[1] & 0x1FF, y = oam[0] & 0xFF;
+        if (x >= 256)
+            x -= 512;
+        if (y >= 192)
+            y -= 256;
+        dock[i] = PortScreenShapeDockFor(x, y, size[0], size[1]);
     }
 }

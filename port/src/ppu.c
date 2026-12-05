@@ -133,6 +133,7 @@ static int sLeft = 0, sRight = WIDTH;  // the x range drawn, in GBA screen coord
 static uint32_t *sCanvas;           // the picture of a larger canvas (sFrame is the GBA's)
 static void *sLineStore;            // the line arrays of a larger canvas
 static struct PortPpuMargins sMargins;
+static unsigned char sDock[128];    // PORT_PPU_DOCK_* of each sprite
 
 static int Wide(void)
 {
@@ -634,7 +635,8 @@ static void DrawSprites(unsigned int line, uint16_t dispcnt, uint16_t mosaic)
 // margin line above or below it. On the GBA screen's lines every sprite the GBA draws is drawn
 // the same way and costs the same time, so the GBA screen is unchanged; the margins add the
 // sprites the GBA screen leaves out, which cost nothing. OAM's 9-bit X and 8-bit Y are taken
-// around the middle of the screen (a sprite past the right edge is not one past the left).
+// around the middle of the screen (a sprite past the right edge is not one past the left), and
+// docked sprites (sDock) move by the margin.
 static void DrawCanvasSprites(int y, uint16_t dispcnt, uint16_t mosaic)
 {
     int cycles = (dispcnt & DISPCNT_HBLANK_FREE) ? OBJ_CYCLES_HBLANK_FREE : OBJ_CYCLES;
@@ -650,7 +652,7 @@ static void DrawCanvasSprites(int y, uint16_t dispcnt, uint16_t mosaic)
         int width = kObjSizes[(a >> 14) * 4 + (b >> 14)][0];
         int height = kObjSizes[(a >> 14) * 4 + (b >> 14)][1];
         int oamY = a & 0xFF, oamX = b & 0x1FF, cost = width, endY, localY = y;
-        int x0, top, onGba, draw, wrapY = 0;
+        int x0, top, onGba, draw, wrapY = 0, dock = sDock[i];
 
         if (!(a & OBJ_AFFINE) && (a & OBJ_DOUBLE_SIZE))
             continue;  // hidden
@@ -667,7 +669,15 @@ static void DrawCanvasSprites(int y, uint16_t dispcnt, uint16_t mosaic)
                 !((y < oamY && (endY - 256 < 0 || y >= endY - 256)) || y >= endY);
         x0 = oamX >= WIDTH / 2 + 256 ? oamX - 512 : oamX;
         top = endY > 256 ? oamY - 256 : oamY;
-        if (onGba) {
+        if (dock & PORT_PPU_DOCK_LEFT)
+            x0 -= sMarginX;
+        if (dock & PORT_PPU_DOCK_RIGHT)
+            x0 += sMarginX;
+        if (dock & PORT_PPU_DOCK_TOP)
+            top -= sMarginY;
+        if (dock & PORT_PPU_DOCK_BOTTOM)
+            top += sMarginY;
+        if (onGba && !dock) {
             // As the GBA draws it (only its margin part is new).
             draw = 1;
             top = oamY;
@@ -989,6 +999,8 @@ static void DrawLine(unsigned int line)
     if (line == HEIGHT - 1 && Wide()) {
         for (n = HEIGHT; n < HEIGHT + sMarginY; n++)
             DrawMarginLine(n, dispcnt, mosaic, mode);
+        // The OAM the VBlank handler is about to copy, which the next frame shows.
+        PortScreenShapeDock(sDock);
     }
     if (dispcnt & DISPCNT_FORCED_BLANK)
         return;
@@ -1050,6 +1062,7 @@ static int SetCanvas(int marginX, int marginY)
     sMarginY = marginY;
     sLeft = -marginX;
     sRight = WIDTH + marginX;
+    memset(sDock, 0, sizeof(sDock));
     if (!store) {
         for (i = 0; i < 4; i++)
             sBgLine[i] = sBgLineGba[i];
