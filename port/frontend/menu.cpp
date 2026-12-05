@@ -327,6 +327,11 @@ void PageVideo()
     }
     Hint("Window fills the window with more of the level around the GBA screen. Menus and "
          "cutscenes keep the GBA screen, centred.");
+    // HUD mode: the hud key.
+    static const char* const kHudModes[PORT_HUD_COUNT] = { "Normal", "Hidden" };
+    changed |= ImGui::Combo("HUD", &cfg.hudMode, kHudModes, PORT_HUD_COUNT);
+    Hint("Hidden removes the hearts, the coin counter and the boss gauge. Timers, item and jewel "
+         "messages, maps and menus stay.");
     changed |= ImGui::Checkbox("Integer scaling (even pixels)", &cfg.integerScaling);
     changed |= ImGui::Checkbox("Smooth filter (bilinear)", &cfg.smoothScaling);
     changed |= ImGui::Combo("Effect", &cfg.filter, kFilters, PORT_FILTER_COUNT);

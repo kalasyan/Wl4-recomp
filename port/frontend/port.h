@@ -49,6 +49,10 @@ void Port_WideSetSize(int width, int height);
 // *height as they are for an empty drawable (a minimised window).
 void Port_CanvasSize(int drawW, int drawH, bool integerScaling, int maxSize, int* width, int* height);
 
+// The HUD mode (the "HUD" row), a PortPpuHud value (port/include/port/ppu.h): the gameplay HUD
+// as the game draws it, or left out of the picture. Only the picture changes, from the next frame.
+void Port_HudSetMode(int mode);
+
 // ---- host (frontend) interface: host_sdl.c ----------------------------------------
 typedef struct PortHostConfig {
     int argc;

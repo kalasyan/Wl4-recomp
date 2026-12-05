@@ -2,7 +2,8 @@
 //
 //   wl4_core_test ROM FRAMES [--input KEYS] [--save-at F] [--load-at F] [--shot F FILE.ppm]...
 //                 [--sram FILE.sav] [--sram-out FILE.sav] [--hash-ram]
-//                 [--canvas WxH | --canvas-at F WxH]... [--test-vram-ring]
+//                 [--canvas WxH | --canvas-at F WxH]... [--hud MODE | --hud-at F MODE]...
+//                 [--test-vram-ring]
 //   wl4_core_test --test-canvas
 //   wl4_core_test --plan-hud DIR
 //
@@ -11,6 +12,8 @@
 // frame's line: the game state, which the picture size must never change. --canvas asks for a picture
 // of WxH pixels from the start (the "Window" screen shape; port.h Port_WideSetSize), --canvas-at
 // from frame F on, to test resizing. --test-canvas checks Port_CanvasSize, the canvas solver.
+// --hud sets the HUD mode (normal, hidden) from the start, --hud-at from frame F on (port.h
+// Port_HudSetMode): the frontend's "HUD" row.
 // --plan-hud draws the docked gameplay HUD (port/src/screen_shape.c) on the canvas of every
 // shape of the recomp ladder, as boxes, to DIR/plan-WxH.ppm (one canvas pixel per pixel), with
 // the same solver and dock rule the game uses: the layout checked before any game run.
@@ -40,8 +43,9 @@ static unsigned long sSaveAt = ~0ul, sLoadAt = ~0ul;
 #define MAX_EVENTS 64
 static struct {
     unsigned long at;
-    const char* path;  // a shot, or NULL for a canvas change
-    int width, height; // canvas
+    const char* path;  // a shot, or NULL for a canvas or HUD change
+    int width, height; // canvas (0: a HUD change)
+    int hud;           // PortPpuHud
 } sEvents[MAX_EVENTS];
 static int sEventCount;
 static const char* sSramPath;
@@ -90,7 +94,10 @@ bool Port_HostPresent(const uint32_t* abgr, int width, int height)
         if (Port_FrameCount() != sEvents[e].at)
             continue;
         if (!sEvents[e].path) {
-            Port_WideSetSize(sEvents[e].width, sEvents[e].height);
+            if (sEvents[e].width == 0)
+                Port_HudSetMode(sEvents[e].hud);
+            else
+                Port_WideSetSize(sEvents[e].width, sEvents[e].height);
             continue;
         }
         FILE* f = fopen(sEvents[e].path, "wb");
@@ -325,6 +332,18 @@ static bool ParseSize(const char* text, int* w, int* h)
     return sscanf(text, "%dx%d", w, h) == 2 && *w > 0 && *h > 0;
 }
 
+static bool ParseHud(const char* text, int* mode)
+{
+    static const char* const kNames[] = { [PORT_PPU_HUD_NORMAL] = "normal", [PORT_PPU_HUD_HIDDEN] = "hidden" };
+    for (int i = 0; i < (int)(sizeof(kNames) / sizeof(kNames[0])); i++)
+        if (strcmp(text, kNames[i]) == 0) {
+            *mode = i;
+            return true;
+        }
+    fprintf(stderr, "unknown HUD mode %s\n", text);
+    return false;
+}
+
 int main(int argc, char** argv)
 {
     if (argc == 2 && strcmp(argv[1], "--test-canvas") == 0)
@@ -334,6 +353,7 @@ int main(int argc, char** argv)
     if (argc < 3) {
         fprintf(stderr, "usage: wl4_core_test ROM FRAMES [--input KEYS] [--save-at F] [--load-at F] "
                         "[--shot F FILE.ppm]... [--sram FILE.sav] [--canvas WxH | --canvas-at F WxH]...\n"
+                        "       [--hud MODE | --hud-at F MODE]...\n"
                         "       wl4_core_test --test-canvas\n");
         return 2;
     }
@@ -368,6 +388,17 @@ int main(int argc, char** argv)
             sEvents[sEventCount].at = strtoul(argv[++i], NULL, 10);
             if (!ParseSize(argv[++i], &sEvents[sEventCount].width, &sEvents[sEventCount].height))
                 return 2;
+            sEvents[sEventCount++].path = NULL;
+        } else if (strcmp(argv[i], "--hud") == 0 && i + 1 < argc) {
+            int mode;
+            if (!ParseHud(argv[++i], &mode))
+                return 2;
+            Port_HudSetMode(mode);
+        } else if (strcmp(argv[i], "--hud-at") == 0 && i + 2 < argc && sEventCount < MAX_EVENTS) {
+            sEvents[sEventCount].at = strtoul(argv[++i], NULL, 10);
+            if (!ParseHud(argv[++i], &sEvents[sEventCount].hud))
+                return 2;
+            sEvents[sEventCount].width = 0;
             sEvents[sEventCount++].path = NULL;
         } else {
             fprintf(stderr, "unknown option %s\n", argv[i]);

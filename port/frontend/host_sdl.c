@@ -22,6 +22,7 @@
 #include "port_menu.h"
 #include "port_pacing.h"
 #include "port_screen2.h"
+#include "port/ppu.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -464,10 +465,14 @@ static bool SetFrameSize(int width, int height)
     return true;
 }
 
+// The settings' HUD modes are the PPU's.
+_Static_assert(PORT_HUD_NORMAL == PORT_PPU_HUD_NORMAL && PORT_HUD_HIDDEN == PORT_PPU_HUD_HIDDEN, "HUD modes");
+
 static void ApplyVideoConfig(void)
 {
     const SDL_ScaleMode scale = sConfig.smoothScaling ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST;
     AskCanvas();
+    Port_HudSetMode(sConfig.hudMode);
     SDL_SetRenderVSync(sRenderer, VsyncWanted() ? 1 : 0);
     SDL_SetTextureScaleMode(sTexture, scale);
     if (sConfig.frameBlend && !sPrevTexture) {

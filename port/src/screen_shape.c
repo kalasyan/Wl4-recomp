@@ -7,7 +7,8 @@
 //   game streams into VRAM), not from VRAM: the 512x256 VRAM maps only hold the GBA screen and
 //   a few blocks around it, and a wide canvas would read past them (NOTES.md: measured).
 // - Outside the room's tile data the margins are void: black, for every layer.
-// - The gameplay HUD (DrawGameplayHudOam) docks to the edges of the picture.
+// - The gameplay HUD (DrawGameplayHudOam) docks to the edges of the picture, and the HUD mode
+//   can hide it (PORT_PPU_HUD).
 #include "main.h"
 #include "global_data.h"
 #include "background_registers.h"
@@ -283,6 +284,6 @@ void PortScreenShapeDock(unsigned char dock[128])
             x -= 512;
         if (y >= 192)
             y -= 256;
-        dock[i] = PortScreenShapeDockFor(x, y, size[0], size[1]);
+        dock[i] = PortScreenShapeDockFor(x, y, size[0], size[1]) | PORT_PPU_HUD;
     }
 }

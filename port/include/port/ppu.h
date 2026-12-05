@@ -42,6 +42,10 @@ void PortPpuReset(enum PortPpuColors colors);
 #define PORT_PPU_DOCK_RIGHT 2
 #define PORT_PPU_DOCK_TOP 4
 #define PORT_PPU_DOCK_BOTTOM 8
+#define PORT_PPU_DOCK_SIDES 15
+// Also in objDock: the sprite is a piece of the gameplay HUD (DrawGameplayHudOam), which the
+// HUD mode can hide.
+#define PORT_PPU_HUD 16
 
 // The game's answer for one frame, asked before its first line.
 struct PortPpuMargins {
@@ -69,10 +73,20 @@ void PortPpuSetCanvas(int width, int height);
 int PortPpuFrameWidth(void);
 int PortPpuFrameHeight(void);
 
+// The HUD mode (the frontend's "HUD" row). Normal draws the gameplay HUD as the game does;
+// Hidden leaves its sprites out of the picture (they still take their GBA drawing time, so the
+// other sprites on those lines are drawn exactly as before). Only the picture changes, never
+// the game. It takes effect from the next frame.
+enum PortPpuHud {
+    PORT_PPU_HUD_NORMAL,
+    PORT_PPU_HUD_HIDDEN,
+};
+void PortPpuSetHud(int mode);
+
 // Provided by the game side (port/src/screen_shape.c). PortScreenShapeFrame fills in the
 // margins for the frame about to be drawn; PortScreenShapeDock gives, at the end of a frame,
-// the dock bits of each of the 128 sprites the next frame shows (the OAM the VBlank handler is
-// about to copy).
+// the dock bits (and PORT_PPU_HUD) of each of the 128 sprites the next frame shows (the OAM
+// the VBlank handler is about to copy).
 void PortScreenShapeFrame(struct PortPpuMargins *margins);
 void PortScreenShapeDock(unsigned char dock[128]);
 

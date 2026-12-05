@@ -8,6 +8,7 @@
 //   sync_to_display = false      ; lock the game to 60/120 Hz screens
 //   frame_blend = false          ; mix frames on 90/144 Hz screens
 //   widescreen = auto            ; off | auto | 16:10 | 16:9 | 2:1 | window
+//   hud = normal                 ; normal | hidden
 //   [audio]
 //   volume = 100                 ; percent, 0 = muted
 //   [input]
@@ -41,6 +42,8 @@ static const char* const sFilterNames[PORT_FILTER_COUNT] = { "none", "lcd", "crt
 static const char* const sWideNames[PORT_WIDE_COUNT] = { "off", "auto", "16:10", "16:9", "2:1", "window" };
 
 static const char* const sScreen2Names[PORT_SCREEN2_COUNT] = { "off", "map", "unit", "army" };
+
+static const char* const sHudNames[PORT_HUD_COUNT] = { "normal", "hidden" };
 
 const char* PortConfig_InputName(int input)
 {
@@ -138,6 +141,7 @@ void PortConfig_Defaults(PortConfig* cfg)
     cfg->rumbleDevice = false;
     cfg->rumbleStrength = 100;
     cfg->secondScreen = PORT_SCREEN2_OFF;
+    cfg->hudMode = PORT_HUD_NORMAL;
     PortConfig_DefaultBindings(cfg);
     PortConfig_DefaultTouchLayout(cfg);
 #ifdef __ANDROID__
@@ -303,6 +307,10 @@ bool PortConfig_Load(PortConfig* cfg, const char* path)
                 const int m = FindName(sScreen2Names, PORT_SCREEN2_COUNT, value);
                 if (m >= 0)
                     cfg->secondScreen = m;
+            } else if (strcmp(key, "hud") == 0) {
+                const int m = FindName(sHudNames, PORT_HUD_COUNT, value);
+                if (m >= 0)
+                    cfg->hudMode = m;
             }
         } else if (strcmp(section, "rumble") == 0) {
             if (strcmp(key, "gamepad") == 0)
@@ -371,7 +379,8 @@ bool PortConfig_Save(const PortConfig* cfg, const char* path)
             cfg->syncToDisplay ? "true" : "false");
     fprintf(f, "frame_blend = %s ; mix frames on 90/144 Hz screens\n", cfg->frameBlend ? "true" : "false");
     fprintf(f, "widescreen = %s ; off | auto | 16:10 | 16:9 | 2:1 | window\n", sWideNames[cfg->widescreen]);
-    fprintf(f, "second_screen = %s ; off | map | unit | army\n\n", sScreen2Names[cfg->secondScreen]);
+    fprintf(f, "second_screen = %s ; off | map | unit | army\n", sScreen2Names[cfg->secondScreen]);
+    fprintf(f, "hud = %s ; normal | hidden\n\n", sHudNames[cfg->hudMode]);
 
     fprintf(f, "[rumble]\n");
     fprintf(f, "gamepad = %s\n", cfg->rumbleGamepad ? "true" : "false");

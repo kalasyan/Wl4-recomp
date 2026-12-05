@@ -54,6 +54,14 @@ enum {
     PORT_WIDE_COUNT
 };
 
+// HUD mode (the hud key). The values are port/include/port/ppu.h's PortPpuHud, which the
+// frontend passes on (Port_HudSetMode).
+enum {
+    PORT_HUD_NORMAL, // the gameplay HUD as the game draws it
+    PORT_HUD_HIDDEN, // no hearts, coin counter or boss gauge
+    PORT_HUD_COUNT
+};
+
 // On-screen touch buttons.
 enum {
     PORT_TOUCH_UP,
@@ -104,6 +112,7 @@ typedef struct PortConfig {
     bool frameBlend;    // mix the last two frames on 90/144 Hz... screens
     int widescreen; // PORT_WIDE_*
     int secondScreen; // PORT_SCREEN2_* (port_screen2.h): AYN Thor's lower screen, a window on PC
+    int hudMode;      // PORT_HUD_*: the gameplay HUD shown or hidden
     // [audio]
     int volume; // percent, 0 = muted
     // [input]

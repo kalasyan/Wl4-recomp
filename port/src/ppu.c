@@ -133,7 +133,14 @@ static int sLeft = 0, sRight = WIDTH;  // the x range drawn, in GBA screen coord
 static uint32_t *sCanvas;           // the picture of a larger canvas (sFrame is the GBA's)
 static void *sLineStore;            // the line arrays of a larger canvas
 static struct PortPpuMargins sMargins;
-static unsigned char sDock[128];    // PORT_PPU_DOCK_* of each sprite
+static unsigned char sDock[128];    // PORT_PPU_DOCK_* and PORT_PPU_HUD of each sprite
+static int sHudMode = PORT_PPU_HUD_NORMAL;
+
+// Whether sprite i is a HUD piece the HUD mode leaves out of the picture.
+static int HudHidden(int i)
+{
+    return sHudMode == PORT_PPU_HUD_HIDDEN && (sDock[i] & PORT_PPU_HUD);
+}
 
 static int Wide(void)
 {
@@ -624,7 +631,8 @@ static void DrawSprites(unsigned int line, uint16_t dispcnt, uint16_t mosaic)
             if (localY >= (endY & 0xFF))
                 localY = endY - 1;
         }
-        DrawSprite(a, b, c, localY, dispcnt, mosaic, spriteX - ((spriteX & 0x100) ? 0x200 : 0), spriteY, 1);
+        if (!HudHidden(i))
+            DrawSprite(a, b, c, localY, dispcnt, mosaic, spriteX - ((spriteX & 0x100) ? 0x200 : 0), spriteY, 1);
         cycles -= cost;
         if (cycles <= 0)
             break;
@@ -652,7 +660,7 @@ static void DrawCanvasSprites(int y, uint16_t dispcnt, uint16_t mosaic)
         int width = kObjSizes[(a >> 14) * 4 + (b >> 14)][0];
         int height = kObjSizes[(a >> 14) * 4 + (b >> 14)][1];
         int oamY = a & 0xFF, oamX = b & 0x1FF, cost = width, endY, localY = y;
-        int x0, top, onGba, draw, wrapY = 0, dock = sDock[i];
+        int x0, top, onGba, draw, wrapY = 0, dock = sDock[i] & PORT_PPU_DOCK_SIDES;
 
         if (!(a & OBJ_AFFINE) && (a & OBJ_DOUBLE_SIZE))
             continue;  // hidden
@@ -686,7 +694,7 @@ static void DrawCanvasSprites(int y, uint16_t dispcnt, uint16_t mosaic)
             // Not on the GBA screen on this line: only in a margin.
             draw = y >= top && y < top + height;
         }
-        if (draw && x0 < sRight && x0 + width > sLeft) {
+        if (draw && x0 < sRight && x0 + width > sLeft && !HudHidden(i)) {
             if ((a & OBJ_MOSAIC) && mosaicV > 1) {
                 localY = y - FloorMod(y, mosaicV);
                 if (wrapY) {
@@ -1001,6 +1009,8 @@ static void DrawLine(unsigned int line)
             DrawMarginLine(n, dispcnt, mosaic, mode);
         // The OAM the VBlank handler is about to copy, which the next frame shows.
         PortScreenShapeDock(sDock);
+    } else if (line == HEIGHT - 1 && sHudMode != PORT_PPU_HUD_NORMAL) {
+        PortScreenShapeDock(sDock);  // the GBA frame needs the HUD slots only to hide them
     }
     if (dispcnt & DISPCNT_FORCED_BLANK)
         return;
@@ -1093,6 +1103,11 @@ void PortPpuSetCanvas(int width, int height)
 {
     sWantWidth = width;
     sWantHeight = height;
+}
+
+void PortPpuSetHud(int mode)
+{
+    sHudMode = mode == PORT_PPU_HUD_HIDDEN ? mode : PORT_PPU_HUD_NORMAL;
 }
 
 int PortPpuFrameWidth(void)

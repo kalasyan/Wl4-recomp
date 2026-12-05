@@ -26,6 +26,7 @@ static void Usage(void)
             "usage: wl4_headless [ROM] --frames N [--dump FILE] [--shots FILE] [--wav FILE] [--from-step S]\n"
             "           [--input FILE] [--save FILE] [--mgba-colors] [--selftest] [--test-bios] [--test-io]\n"
             "           [--fault rom-write|unmapped|stack-overflow] [--asan-probe] [--test-save DIRECTORY]\n"
+            "           [--hud normal|hidden]\n"
             "  ROM defaults to baserom_us.gba in the current directory.\n"
             "  The window is the wl4 executable (port/frontend); this one runs the game headless and tests.\n"
             "  --frames N runs the game headless for N frames; --dump writes GBA memory after each,\n"
@@ -33,6 +34,7 @@ static void Usage(void)
             "  finishes with --from-step.\n"
             "  --input presses keys from a script (port/include/port/input_script.h).\n"
             "  --mgba-colors blends colours as mGBA does, to compare with it.\n"
+            "  --hud hidden leaves the gameplay HUD out of the picture (the frontend's HUD row).\n"
             "  --save keeps SRAM in FILE (an mGBA .sav).\n"
             "  --test-arm64 checks the AArch64 load/store emulation (alone).\n"
             "  --test-screens checks that every screen of the game has a screen-shape class (alone;\n"
@@ -303,6 +305,7 @@ int main(int argc, char **argv)
     unsigned int frames = 0, fromStep = 0;
     const char *saveTest = NULL;
     int selfTest = 0, biosTest = 0, ioTest = 0, asanProbe = 0, tileWrapTest = 0, creditsTest = 0;
+    int hud = PORT_PPU_HUD_NORMAL;
     int i;
 
     // The AArch64 load/store emulation test maps its own trapped region, without the GBA's.
@@ -350,6 +353,10 @@ int main(int argc, char **argv)
             colors = PORT_PPU_COLORS_MGBA;
         else if (strcmp(argv[i], "--fault") == 0 && i + 1 < argc)
             sFault = argv[++i];
+        else if (strcmp(argv[i], "--hud") == 0 && i + 1 < argc && strcmp(argv[i + 1], "normal") == 0)
+            hud = PORT_PPU_HUD_NORMAL, i++;
+        else if (strcmp(argv[i], "--hud") == 0 && i + 1 < argc && strcmp(argv[i + 1], "hidden") == 0)
+            hud = PORT_PPU_HUD_HIDDEN, i++;
         else if (argv[i][0] == '-') {
             Usage();
             return 2;
@@ -384,6 +391,7 @@ int main(int argc, char **argv)
     }
     if (frames) {
         PortPpuReset(colors);
+        PortPpuSetHud(hud);
         return RunGame(frames, dumpPath, shotsPath, wavPath, fromStep, inputPath, savePath, creditsTest);
     }
     if (selfTest || biosTest || ioTest || saveTest)

@@ -38,6 +38,7 @@ static uint32_t sPictureGba[GBA_SCREEN_WIDTH * GBA_SCREEN_HEIGHT];
 static uint32_t* sPicture = sPictureGba; // the last frame, sPictureW x sPictureH
 static int sPictureW = GBA_SCREEN_WIDTH, sPictureH = GBA_SCREEN_HEIGHT;
 static int sCanvasW = GBA_SCREEN_WIDTH, sCanvasH = GBA_SCREEN_HEIGHT; // asked for by the host
+static int sHudMode = PORT_PPU_HUD_NORMAL;                             // asked for by the host
 
 void Port_RequestQuit(void)
 {
@@ -58,6 +59,11 @@ void Port_WideSetSize(int width, int height)
 {
     sCanvasW = width > GBA_SCREEN_WIDTH ? width : GBA_SCREEN_WIDTH;
     sCanvasH = height > GBA_SCREEN_HEIGHT ? height : GBA_SCREEN_HEIGHT;
+}
+
+void Port_HudSetMode(int mode)
+{
+    sHudMode = mode;
 }
 
 void Port_CanvasSize(int drawW, int drawH, bool integerScaling, int maxSize, int* width, int* height)
@@ -437,6 +443,7 @@ int Port_Main(int argc, char** argv)
         const uint16_t keys = Port_HostPollKeys() & PORT_KEY_MASK;
         PortIoWrite16(REG_KEYINPUT, (uint16_t)(~keys & PORT_KEY_MASK));
         PortPpuSetCanvas(sCanvasW, sCanvasH);
+        PortPpuSetHud(sHudMode);
         if (!PortFrameRun()) {
             Port_Log("the game stopped after %llu frames", (unsigned long long)sFrames);
             break;
