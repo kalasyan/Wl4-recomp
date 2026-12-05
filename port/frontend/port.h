@@ -16,8 +16,6 @@
 
 #define GBA_SCREEN_WIDTH 240
 #define GBA_SCREEN_HEIGHT 160
-// Widest frame the port renders.
-#define PORT_MAX_SCREEN_WIDTH 320
 
 // GBA KEYINPUT bit layout.
 enum {
@@ -40,9 +38,16 @@ extern "C" {
 
 uint64_t Port_FrameCount(void);
 
-// Picture width. Only 240 (the GBA screen) for now.
-void Port_WideSetWidth(int width);
-int Port_WideWidth(void);
+// Picture size. 240x160 is the GBA screen; a larger canvas keeps it in the middle and adds
+// margins (port/include/port/ppu.h), from the next frame on. Port_HostPresent gets each frame's
+// own size.
+void Port_WideSetSize(int width, int height);
+// The canvas for the "Window" screen shape: the GBA screen scaled to fit a drawable of
+// drawW x drawH pixels (as the picture would be without margins, whole steps with integer
+// scaling), and as many whole pixels around it as the drawable holds, the same on each side;
+// no side past maxSize (the renderer's largest texture; 0: no limit). Leaves *width and
+// *height as they are for an empty drawable (a minimised window).
+void Port_CanvasSize(int drawW, int drawH, bool integerScaling, int maxSize, int* width, int* height);
 
 // ---- host (frontend) interface: host_sdl.c ----------------------------------------
 typedef struct PortHostConfig {

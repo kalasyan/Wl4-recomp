@@ -1,0 +1,167 @@
+// The game's side of a picture larger than the GBA screen (port/include/port/ppu.h, the
+// frontend's "Window" screen shape). Compiled with the game's layouts, like rumble_snapshot.c.
+//
+// - Rooms (the game screen and the attract demo) show more of the world around the GBA screen;
+//   everything else keeps the GBA frame, centred, with void (black) margins.
+// - A room's margins come from the room's own tile data (gBackgroundInfo, the same blocks the
+//   game streams into VRAM), not from VRAM: the 512x256 VRAM maps only hold the GBA screen and
+//   a few blocks around it, and a wide canvas would read past them (NOTES.md: measured).
+#include "main.h"
+#include "global_data.h"
+#include "background_registers.h"
+#include "port/gba_io.h"
+#include "port/ppu.h"
+#include "port/screen_shape.h"
+
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#define GBA_WIDTH PORT_SCREEN_WIDTH
+#define GBA_HEIGHT PORT_SCREEN_HEIGHT
+// I/O register offsets (the game headers name the registers themselves; these are offsets).
+#define SS_DISPCNT 0x000
+#define SS_BG0CNT 0x008
+#define SS_BG0HOFS 0x010
+#define BLOCK 16       // a room block is 16x16 pixels: 2x2 map entries
+#define STREAMED 0x10  // RoomHeader.bgNParam: the layer is streamed from room data (scrolling.c)
+
+// --- The world in the margins ------------------------------------------------------------------
+
+struct Layer {
+    const u16 *blocks;  // the room's blocks, row by row
+    int width, height;  // in blocks
+    const u16 *x, *y;   // the layer's camera, in quarter pixels (gBgNXPosition)
+};
+
+static struct Layer sLayers[3];
+static int sLayerOfBg[4];  // the streamed room layer each background shows, or -1
+static const u16 *sBlockTiles;
+
+// From a 9-bit scroll register and the camera it came from, the camera as drawn (the register
+// also holds the screen shake and per-line effects).
+static int Unwrap(unsigned int reg, int camera)
+{
+    int delta = (int)((reg - (unsigned int)camera) & 0x1FF);
+    return camera + (delta >= 256 ? delta - 512 : delta);
+}
+
+static int Entry(int bg, unsigned int hofs, unsigned int vofs, int x, int y)
+{
+    const struct Layer *layer;
+    int px, py, block;
+
+    if (sLayerOfBg[bg] < 0)
+        return PORT_PPU_ENTRY_VRAM;
+    layer = &sLayers[sLayerOfBg[bg]];
+    px = Unwrap(hofs, *layer->x >> 2) + x;
+    py = Unwrap(vofs, *layer->y >> 2) + y;
+    if (px < 0 || py < 0 || px >= layer->width * BLOCK || py >= layer->height * BLOCK)
+        return PORT_PPU_ENTRY_NONE;
+    block = layer->blocks[(py / BLOCK) * layer->width + px / BLOCK];
+    // As scrolling.c uploads a block: top left, top right, bottom left, bottom right.
+    return sBlockTiles[block * 4 + ((py >> 3) & 1) * 2 + ((px >> 3) & 1)];
+}
+
+// --- Test: the margins streamed through VRAM (PortScreenShapeTestVramRing) -----------------
+
+static int sVramRing;
+
+void PortScreenShapeTestVramRing(int on)
+{
+    sVramRing = on;
+}
+
+static int FromVram(int bg, unsigned int hofs, unsigned int vofs, int x, int y)
+{
+    (void)bg, (void)hofs, (void)vofs, (void)x, (void)y;
+    return PORT_PPU_ENTRY_VRAM;
+}
+
+// Writes the room's map entry for every margin pixel of the frame into background bg's VRAM
+// map, where the PPU reads it (the map wraps): what streaming the margins would do. Left and
+// right margins first, then the top and bottom ones, so where they alias the later one wins.
+static void StreamMarginsToVram(int bg, int marginX, int marginY)
+{
+    u16 cnt = PortIoRead16(SS_BG0CNT + 2 * bg);
+    unsigned int hofs = PortIoRead16(SS_BG0HOFS + 4 * bg) & 0x1FF;
+    unsigned int vofs = PortIoRead16(SS_BG0HOFS + 4 * bg + 2) & 0x1FF;
+    unsigned int size = cnt >> 14;
+    u8 *map = (u8 *)(uintptr_t)(0x06000000u + (((cnt >> 8) & 0x1Fu) << 11));
+    int pass, x, y;
+
+    for (pass = 0; pass < 2; pass++) {
+        for (y = -marginY; y < GBA_HEIGHT + marginY; y++) {
+            for (x = -marginX; x < GBA_WIDTH + marginX; x++) {
+                int horizontal = x < 0 || x >= GBA_WIDTH, vertical = y < 0 || y >= GBA_HEIGHT;
+                unsigned int tx = ((hofs + (unsigned int)x) & 0x1FF) >> 3, ty = ((vofs + (unsigned int)y) & 0x1FF) >> 3;
+                unsigned int offset;
+                int entry;
+
+                if (pass == 0 ? !horizontal : (horizontal || !vertical))
+                    continue;
+                entry = Entry(bg, hofs, vofs, x, y);
+                if (entry < 0)
+                    entry = 0;
+                offset = ((ty & 31) * 32 + (tx & 31)) * 2;
+                if (size & 1)
+                    offset += (tx & 32) ? 0x800 : 0;
+                if (size == 2)
+                    offset += (ty & 32) ? 0x800 : 0;
+                else if (size == 3)
+                    offset += (ty & 32) ? 0x1000 : 0;
+                map[offset] = (u8)entry;
+                map[offset + 1] = (u8)(entry >> 8);
+            }
+        }
+    }
+}
+
+// Rooms: the game screen, and the attract demo, which runs the same code.
+static int InRoom(void)
+{
+    return gMainGameMode == GM_GAME_SCREEN || gMainGameMode == GM_DEMO;
+}
+
+void PortScreenShapeFrame(struct PortPpuMargins *margins)
+{
+    static const u16 *const kX[3] = { &gBg0XPosition, &gBg1XPosition, &gBg2XPosition };
+    static const u16 *const kY[3] = { &gBg0YPosition, &gBg1YPosition, &gBg2YPosition };
+    const struct BackgroundInfo *info = &gBackgroundInfo;
+    const u8 params[3] = { gCurrentRoomHeader.bg0Param, gCurrentRoomHeader.bg1Param, gCurrentRoomHeader.bg2Param };
+    int n, mainBg = -1;
+
+    margins->show = 0;
+    if (!InRoom() || (PortIoRead16(SS_DISPCNT) & 7) != 0)
+        return;
+    sLayers[0].blocks = GP(info->pBg0Data), sLayers[0].width = info->bg0Width, sLayers[0].height = info->bg0Height;
+    sLayers[1].blocks = GP(info->pBg1Data), sLayers[1].width = info->bg1Width, sLayers[1].height = info->bg1Height;
+    sLayers[2].blocks = GP(info->pBg2Data), sLayers[2].width = info->bg2Width, sLayers[2].height = info->bg2Height;
+    sBlockTiles = GP(gBackgroundTileTables.top);
+    if (!sBlockTiles || !sLayers[1].blocks || sLayers[1].width <= 0 || sLayers[1].height <= 0)
+        return;
+    // Each streamed layer is uploaded to the map at screen block 2 * layer (scrolling.c); the
+    // background whose BGCNT points there shows it.
+    for (n = 0; n < 4; n++) {
+        unsigned int screenBase = (PortIoRead16(SS_BG0CNT + 2 * n) >> 8) & 0x1F;
+        int layer = (int)screenBase / 2;
+        sLayerOfBg[n] = -1;
+        if ((screenBase & 1) == 0 && layer < 3 && (params[layer] & STREAMED) && sLayers[layer].blocks) {
+            sLayerOfBg[n] = layer;
+            sLayers[layer].x = kX[layer];
+            sLayers[layer].y = kY[layer];
+            if (layer == 1)
+                mainBg = n;
+        }
+    }
+    if (mainBg < 0)
+        return;
+    margins->show = 1;
+    margins->entry = Entry;
+    if (sVramRing) {
+        for (n = 0; n < 4; n++)
+            if (sLayerOfBg[n] >= 0)
+                StreamMarginsToVram(n, margins->marginX, margins->marginY);
+        margins->entry = FromVram;
+    }
+}
