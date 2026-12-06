@@ -7,7 +7,7 @@
 //   integer_scaling = true
 //   sync_to_display = false      ; lock the game to 60/120 Hz screens
 //   frame_blend = false          ; mix frames on 90/144 Hz screens
-//   widescreen = auto            ; off | auto | 16:10 | 16:9 | 2:1
+//   widescreen = auto            ; off | auto | 16:10 | 16:9 | 2:1 | window
 //   [audio]
 //   volume = 100                 ; percent, 0 = muted
 //   [input]
@@ -38,7 +38,7 @@ static const char* const sAnchorNames[] = { "left", "center", "right" };
 
 static const char* const sFilterNames[PORT_FILTER_COUNT] = { "none", "lcd", "crt" };
 
-static const char* const sWideNames[PORT_WIDE_COUNT] = { "off", "auto", "16:10", "16:9", "2:1" };
+static const char* const sWideNames[PORT_WIDE_COUNT] = { "off", "auto", "16:10", "16:9", "2:1", "window" };
 
 static const char* const sScreen2Names[PORT_SCREEN2_COUNT] = { "off", "map", "unit", "army" };
 
@@ -370,7 +370,7 @@ bool PortConfig_Save(const PortConfig* cfg, const char* path)
     fprintf(f, "sync_to_display = %s ; game speed locked to 60/120 Hz screens (+0.46 %%)\n",
             cfg->syncToDisplay ? "true" : "false");
     fprintf(f, "frame_blend = %s ; mix frames on 90/144 Hz screens\n", cfg->frameBlend ? "true" : "false");
-    fprintf(f, "widescreen = %s ; off | auto | 16:10 | 16:9 | 2:1\n", sWideNames[cfg->widescreen]);
+    fprintf(f, "widescreen = %s ; off | auto | 16:10 | 16:9 | 2:1 | window\n", sWideNames[cfg->widescreen]);
     fprintf(f, "second_screen = %s ; off | map | unit | army\n\n", sScreen2Names[cfg->secondScreen]);
 
     fprintf(f, "[rumble]\n");

@@ -317,6 +317,16 @@ void PageVideo()
 #ifndef __ANDROID__
     changed |= ImGui::Checkbox("Fullscreen", &cfg.fullscreen);
 #endif
+    // Screen shape: the widescreen key. Native writes "off"; any other inert
+    // value (auto, the default, and the presets) also shows as Native.
+    static const char* const kShapes[] = { "Native (GBA, 3:2)", "Window (fill it)" };
+    int shape = cfg.widescreen == PORT_WIDE_WINDOW ? 1 : 0;
+    if (ImGui::Combo("Screen shape", &shape, kShapes, 2)) {
+        cfg.widescreen = shape ? PORT_WIDE_WINDOW : PORT_WIDE_OFF;
+        changed = true;
+    }
+    Hint("Window fills the window with more of the level around the GBA screen. Menus and "
+         "cutscenes keep the GBA screen, centred.");
     changed |= ImGui::Checkbox("Integer scaling (even pixels)", &cfg.integerScaling);
     changed |= ImGui::Checkbox("Smooth filter (bilinear)", &cfg.smoothScaling);
     changed |= ImGui::Combo("Effect", &cfg.filter, kFilters, PORT_FILTER_COUNT);

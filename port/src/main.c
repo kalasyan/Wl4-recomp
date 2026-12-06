@@ -16,6 +16,7 @@
 #include "port/ppu.h"
 #include "port/rom.h"
 #include "port/save.h"
+#include "port/screen_shape.h"
 
 extern int PortTileWrapTest(void);
 
@@ -33,7 +34,9 @@ static void Usage(void)
             "  --input presses keys from a script (port/include/port/input_script.h).\n"
             "  --mgba-colors blends colours as mGBA does, to compare with it.\n"
             "  --save keeps SRAM in FILE (an mGBA .sav).\n"
-            "  --test-arm64 checks the AArch64 load/store emulation (alone).\n");
+            "  --test-arm64 checks the AArch64 load/store emulation (alone).\n"
+            "  --test-screens checks that every screen of the game has a screen-shape class (alone;\n"
+            "  --selftest runs it too).\n");
 }
 
 // --- Self-test of the game coroutine -------------------------------------------------------
@@ -305,6 +308,9 @@ int main(int argc, char **argv)
     // The AArch64 load/store emulation test maps its own trapped region, without the GBA's.
     if (argc == 2 && strcmp(argv[1], "--test-arm64") == 0)
         return PortArm64AccessTest();
+    // The screens table needs no ROM either.
+    if (argc == 2 && strcmp(argv[1], "--test-screens") == 0)
+        return PortScreenShapeTest();
 
     // Reserve the GBA address space before anything else can take it.
     if (PortReserveGbaMemory())
@@ -358,7 +364,7 @@ int main(int argc, char **argv)
     printf("GBA memory reserved; game stack 0x%08X-0x%08X; %u game functions linked\n", PORT_GAME_STACK_LIMIT,
            PORT_GAME_STACK_TOP, gGbaFunctionCount);
 
-    if (selfTest && SelfTest())
+    if (selfTest && (SelfTest() || PortScreenShapeTest()))
         return 1;
     if (biosTest && PortBiosTest())
         return 1;

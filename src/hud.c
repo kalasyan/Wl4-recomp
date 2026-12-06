@@ -5,6 +5,7 @@
 #include "wario.h"
 #ifdef PORTABLE
 #include "port/rumble_snapshot.h"
+#include "port/screen_shape.h"
 #endif
 
 extern const u8 sBossLife20Gfx[];
@@ -759,6 +760,10 @@ processStatusOam:
     }
 
     gOamSlotsUsed = count;
+#ifdef PORTABLE
+    // A wider picture docks these slots to its edges.
+    PortScreenShapeHud(count);
+#endif
 }
 
 void UpdateBigBoardSecondarySprite(void)

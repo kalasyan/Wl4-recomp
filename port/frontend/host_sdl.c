@@ -1,8 +1,10 @@
 // SDL3 frontend (desktop and Android), from fire-emblem-ss-recomp.
 //
-// Video: the 240x160 frame (wider with the widescreen option) is uploaded to
-// a streaming texture and scaled to the window (aspect-correct, optional
-// integer scaling / smooth filter / LCD or CRT effect).
+// Video: the 240x160 frame is uploaded to a streaming texture and scaled to
+// the window (aspect-correct, optional integer scaling / smooth filter / LCD or
+// CRT effect). With the "Window" screen shape the frame is larger than the GBA
+// screen, as large as the window holds at that scale (Port_CanvasSize), and
+// follows the window every frame.
 // Audio: the port's 65536 Hz output goes to an SDL audio stream.
 // Input: keyboard, gamepads (the AYN Thor's built-in controls show up as one)
 // and, on touch screens, an on-screen pad drawn over the game.
@@ -44,8 +46,8 @@ static bool sFastForwardHeld;
 static bool sFastForwardOn; // toggle mode
 static bool sTouchVisible;
 static uint64_t sNextFrameNs;
-static uint32_t sLastFrame[PORT_MAX_SCREEN_WIDTH * GBA_SCREEN_HEIGHT];
-static int sFrameW = GBA_SCREEN_WIDTH; // width of sTexture / sLastFrame
+static uint32_t* sLastFrame;
+static int sFrameW = GBA_SCREEN_WIDTH, sFrameH = GBA_SCREEN_HEIGHT; // size of sTexture / sLastFrame
 
 static bool sMenuRequested; // opened at the next frame boundary
 static bool sMenuReady;
@@ -125,10 +127,10 @@ static SDL_FRect GameRect(void)
 {
     int w, h;
     OutputSize(&w, &h);
-    float scale = SDL_min((float)w / sFrameW, (float)h / GBA_SCREEN_HEIGHT);
+    float scale = SDL_min((float)w / sFrameW, (float)h / sFrameH);
     if (sConfig.integerScaling && scale >= 1.0f)
         scale = SDL_floorf(scale);
-    const float gw = SDL_floorf(sFrameW * scale), gh = SDL_floorf(GBA_SCREEN_HEIGHT * scale);
+    const float gw = SDL_floorf(sFrameW * scale), gh = SDL_floorf(sFrameH * scale);
     return (SDL_FRect){ SDL_floorf((w - gw) * 0.5f), SDL_floorf((h - gh) * 0.5f), gw, gh };
 }
 
@@ -388,24 +390,48 @@ static double AudioTarget(void)
     return SDL_min(PORT_AUDIO_RATE * 0.07, SDL_max(PORT_AUDIO_RATE * 0.04, 2.0 * sAudioChunk + frame));
 }
 
-// Picture width for the widescreen setting ("auto" follows the window).
-static int WantedFrameWidth(void)
+// The picture size the screen shape asks for: the GBA's 240x160, or with
+// "window" as large as the window holds (Port_CanvasSize). The other widescreen
+// values are inert: this port never had their wider frames (the core drew
+// 240x160 for all of them), and "auto", the default, must keep the GBA frame.
+static void WantedCanvas(int* width, int* height)
 {
+    static int lastW = GBA_SCREEN_WIDTH, lastH = GBA_SCREEN_HEIGHT;
     int w = 0, h = 0;
-    if (sConfig.widescreen == PORT_WIDE_AUTO)
-        OutputSize(&w, &h);
-    return PortConfig_WideWidth(sConfig.widescreen, h > 0 ? (float)w / h : 1.5f);
+
+    if (sConfig.widescreen != PORT_WIDE_WINDOW) {
+        *width = GBA_SCREEN_WIDTH;
+        *height = GBA_SCREEN_HEIGHT;
+        return;
+    }
+    OutputSize(&w, &h);
+    const int maxSize = (int)SDL_GetNumberProperty(SDL_GetRendererProperties(sRenderer),
+                                                   SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 0);
+    Port_CanvasSize(w, h, sConfig.integerScaling, maxSize, &lastW, &lastH); // unchanged when minimised
+    *width = lastW;
+    *height = lastH;
 }
 
-// (Re)creates the game texture for a picture `width` pixels wide.
-static bool SetFrameWidth(int width)
+static void AskCanvas(void)
 {
-    if (sTexture && width == sFrameW)
+    int w, h;
+    WantedCanvas(&w, &h);
+    Port_WideSetSize(w, h);
+}
+
+// (Re)creates the game texture for a picture of width x height pixels.
+static bool SetFrameSize(int width, int height)
+{
+    if (sTexture && width == sFrameW && height == sFrameH)
         return true;
+    uint32_t* frame = malloc((size_t)width * height * sizeof(*frame));
     SDL_Texture* t = SDL_CreateTexture(sRenderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, width,
-                                       GBA_SCREEN_HEIGHT);
-    if (!t) {
-        Port_Log("SDL_CreateTexture: %s", SDL_GetError());
+                                       height);
+    if (!t || !frame) {
+        Port_Log("SDL_CreateTexture %dx%d: %s", width, height, t ? "out of memory" : SDL_GetError());
+        if (t)
+            SDL_DestroyTexture(t);
+        free(frame);
         return false;
     }
     if (sTexture)
@@ -413,22 +439,24 @@ static bool SetFrameWidth(int width)
     sTexture = t;
     SDL_SetTextureScaleMode(sTexture, sConfig.smoothScaling ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
     // Until the next frame: the last one, centered (or cropped).
-    static uint32_t old[PORT_MAX_SCREEN_WIDTH * GBA_SCREEN_HEIGHT];
-    const int oldW = sFrameW;
-    memcpy(old, sLastFrame, sizeof(old));
-    for (int y = 0; y < GBA_SCREEN_HEIGHT; y++) {
+    for (int y = 0; y < height; y++) {
         for (int x = 0; x < width; x++) {
-            const int ox = x - (width - oldW) / 2;
-            sLastFrame[y * width + x] = (ox >= 0 && ox < oldW) ? old[y * oldW + ox] : 0xFF000000u;
+            const int ox = x - (width - sFrameW) / 2, oy = y - (height - sFrameH) / 2;
+            frame[(size_t)y * width + x] = (sLastFrame && ox >= 0 && ox < sFrameW && oy >= 0 && oy < sFrameH)
+                                               ? sLastFrame[(size_t)oy * sFrameW + ox]
+                                               : 0xFF000000u;
         }
     }
+    free(sLastFrame);
+    sLastFrame = frame;
     sFrameW = width;
+    sFrameH = height;
     SDL_UpdateTexture(sTexture, NULL, sLastFrame, sFrameW * 4);
     // Frame blending's previous frame must have the same size.
     if (sPrevTexture) {
         SDL_DestroyTexture(sPrevTexture);
         sPrevTexture =
-            SDL_CreateTexture(sRenderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, width, GBA_SCREEN_HEIGHT);
+            SDL_CreateTexture(sRenderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, width, height);
         if (sPrevTexture)
             SDL_SetTextureScaleMode(sPrevTexture, sConfig.smoothScaling ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
         sPrevValid = false;
@@ -439,13 +467,12 @@ static bool SetFrameWidth(int width)
 static void ApplyVideoConfig(void)
 {
     const SDL_ScaleMode scale = sConfig.smoothScaling ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST;
-    Port_WideSetWidth(WantedFrameWidth());
-    SetFrameWidth(Port_WideWidth());
+    AskCanvas();
     SDL_SetRenderVSync(sRenderer, VsyncWanted() ? 1 : 0);
     SDL_SetTextureScaleMode(sTexture, scale);
     if (sConfig.frameBlend && !sPrevTexture) {
         sPrevTexture = SDL_CreateTexture(sRenderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING,
-                                         sFrameW, GBA_SCREEN_HEIGHT);
+                                         sFrameW, sFrameH);
         sPrevValid = false;
     }
     if (sPrevTexture)
@@ -464,7 +491,7 @@ static void ApplyVideoConfig(void)
 // blocks over the picture.
 static int EffectScale(const SDL_FRect* dst)
 {
-    const int k = (int)SDL_floorf(dst->h / GBA_SCREEN_HEIGHT + 0.01f);
+    const int k = (int)SDL_floorf(dst->h / sFrameH + 0.01f);
     return SDL_clamp(k, 1, 12);
 }
 
@@ -480,7 +507,7 @@ static float LcdProfile(int i, int k)
 
 static void UpdateMask(int k)
 {
-    const int w = sFrameW * k, h = GBA_SCREEN_HEIGHT * k;
+    const int w = sFrameW * k, h = sFrameH * k;
     if (sMask && sMaskW == w && sMaskH == h && sMaskFilter == sConfig.filter)
         return;
     if (sMask)
@@ -616,7 +643,7 @@ static void StatePath(int slot, char* out, size_t size)
 }
 
 // File: the port's state image followed by a 240x160 thumbnail (ABGR8888;
-// the middle of the picture when it is wider).
+// the GBA screen in the middle of a larger picture).
 static bool SaveState(int slot, char* error, size_t errorSize)
 {
     char path[1100];
@@ -635,7 +662,8 @@ static bool SaveState(int slot, char* error, size_t errorSize)
     Port_StateSave(buf);
     for (int y = 0; y < GBA_SCREEN_HEIGHT; y++)
         memcpy(buf + size + (size_t)y * GBA_SCREEN_WIDTH * 4,
-               sLastFrame + (size_t)y * sFrameW + (sFrameW - GBA_SCREEN_WIDTH) / 2, GBA_SCREEN_WIDTH * 4);
+               sLastFrame + (size_t)(y + (sFrameH - GBA_SCREEN_HEIGHT) / 2) * sFrameW + (sFrameW - GBA_SCREEN_WIDTH) / 2,
+               GBA_SCREEN_WIDTH * 4);
     StatePath(slot, path, sizeof(path));
     const bool ok = SDL_SaveFile(path, buf, size + THUMB_BYTES);
     free(buf);
@@ -667,12 +695,12 @@ static bool LoadState(int slot, char* error, size_t errorSize)
     if (r == PORT_STATE_OK && len >= size + THUMB_BYTES) {
         // Show the saved picture until the game draws the next frame.
         const uint32_t* thumb = (const uint32_t*)((uint8_t*)buf + size);
-        for (int y = 0; y < GBA_SCREEN_HEIGHT; y++) {
+        for (int y = 0; y < sFrameH; y++) {
             for (int x = 0; x < sFrameW; x++) {
-                const int tx = x - (sFrameW - GBA_SCREEN_WIDTH) / 2;
+                const int tx = x - (sFrameW - GBA_SCREEN_WIDTH) / 2, ty = y - (sFrameH - GBA_SCREEN_HEIGHT) / 2;
                 uint32_t p = 0xFF000000u;
-                if (tx >= 0 && tx < GBA_SCREEN_WIDTH)
-                    memcpy(&p, &thumb[y * GBA_SCREEN_WIDTH + tx], sizeof(p));
+                if (tx >= 0 && tx < GBA_SCREEN_WIDTH && ty >= 0 && ty < GBA_SCREEN_HEIGHT)
+                    memcpy(&p, &thumb[ty * GBA_SCREEN_WIDTH + tx], sizeof(p));
                 sLastFrame[y * sFrameW + x] = p;
             }
         }
@@ -1310,13 +1338,16 @@ bool Port_HostInit(const PortHostConfig* cfg)
 
     const SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY |
                                   (sConfig.fullscreen ? SDL_WINDOW_FULLSCREEN : 0);
-    const int startW = PortConfig_WideWidth(sConfig.widescreen == PORT_WIDE_AUTO ? PORT_WIDE_OFF : sConfig.widescreen, 1.5f);
+    // The startup window as upstream sizes it (the "window" shape starts 3:2, then follows it).
+    const int startW = PortConfig_WideWidth(
+        sConfig.widescreen == PORT_WIDE_AUTO || sConfig.widescreen == PORT_WIDE_WINDOW ? PORT_WIDE_OFF : sConfig.widescreen,
+        1.5f);
     if (!SDL_CreateWindowAndRenderer("Wario Land 4", startW * sConfig.windowScale,
                                      GBA_SCREEN_HEIGHT * sConfig.windowScale, flags, &sWindow, &sRenderer)) {
         Port_Log("SDL_CreateWindowAndRenderer: %s", SDL_GetError());
         return false;
     }
-    if (!SetFrameWidth(GBA_SCREEN_WIDTH))
+    if (!SetFrameSize(GBA_SCREEN_WIDTH, GBA_SCREEN_HEIGHT))
         return false;
 
     if (sConfig.volume > 0)
@@ -1564,7 +1595,7 @@ bool Port_HostPresent(const uint32_t* abgr, int width, int height)
     if (!PumpEvents())
         return false;
 
-    if (!SetFrameWidth(width))
+    if (!SetFrameSize(width, height))
         return false;
     // Frame blending keeps the previous frame in a second texture. Only on
     // screens clearly faster than the GBA (at 60 Hz there is nothing to mix).
@@ -1578,12 +1609,11 @@ bool Port_HostPresent(const uint32_t* abgr, int width, int height)
     } else {
         sPrevValid = false;
     }
-    memcpy(sLastFrame, abgr, (size_t)width * GBA_SCREEN_HEIGHT * sizeof(uint32_t));
+    memcpy(sLastFrame, abgr, (size_t)width * height * sizeof(uint32_t));
     SDL_UpdateTexture(sTexture, NULL, abgr, width * (int)sizeof(uint32_t));
-    (void)height;
-    // "auto" widescreen follows the window (the next frame uses it).
-    if (sConfig.widescreen == PORT_WIDE_AUTO)
-        Port_WideSetWidth(WantedFrameWidth());
+    // The "window" screen shape follows the window (the next frame uses it).
+    if (sConfig.widescreen == PORT_WIDE_WINDOW)
+        AskCanvas();
     sFrameShownNs = SDL_GetTicksNS();
     DrawScene(true, sBlendActive ? PortPacing_BlendAlpha(sFrameShownNs + sRefreshNs, sFrameShownNs, GBA_FRAME_NS)
                                  : 1.0f);
