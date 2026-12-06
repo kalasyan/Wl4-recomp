@@ -39,14 +39,28 @@ enum {
     PORT_FILTER_COUNT
 };
 
-// Picture width (widescreen: more of the battle map on the sides).
+// Screen shape (the widescreen key). Only "window" changes the picture: it
+// fills the window with more of the room around the GBA screen. The other
+// values come from the sibling ports' frontend; this port draws them all at
+// 240x160, as it always has, and "auto" stays the default, so they are kept
+// (inert) for the settings files that hold them.
 enum {
     PORT_WIDE_OFF,  // 240x160, like the GBA
-    PORT_WIDE_AUTO, // as wide as the screen (up to 2:1)
+    PORT_WIDE_AUTO, // 240x160 here (the sibling ports' "as wide as the screen")
     PORT_WIDE_16_10,
     PORT_WIDE_16_9,
     PORT_WIDE_2_1,
+    PORT_WIDE_WINDOW, // fills the window: more of the room, at the GBA screen's scale
     PORT_WIDE_COUNT
+};
+
+// HUD mode (the hud key). The values are port/include/port/ppu.h's PortPpuHud, which the
+// frontend passes on (Port_HudSetMode).
+enum {
+    PORT_HUD_NORMAL, // the gameplay HUD as the game draws it
+    PORT_HUD_HIDDEN, // no hearts, coin counter or boss gauge
+    PORT_HUD_DOUBLE, // each piece twice its size, where the window has room (else Normal)
+    PORT_HUD_COUNT
 };
 
 // On-screen touch buttons.
@@ -99,6 +113,7 @@ typedef struct PortConfig {
     bool frameBlend;    // mix the last two frames on 90/144 Hz... screens
     int widescreen; // PORT_WIDE_*
     int secondScreen; // PORT_SCREEN2_* (port_screen2.h): AYN Thor's lower screen, a window on PC
+    int hudMode;      // PORT_HUD_*: the gameplay HUD shown or hidden
     // [audio]
     int volume; // percent, 0 = muted
     // [input]
@@ -124,7 +139,8 @@ void PortConfig_DefaultBindings(PortConfig* cfg);
 void PortConfig_DefaultTouchLayout(PortConfig* cfg);
 const char* PortConfig_FilterName(int filter);
 // Picture width for a widescreen setting on a screen of the given aspect
-// ratio (width / height; only used by PORT_WIDE_AUTO).
+// ratio (width / height; only used by PORT_WIDE_AUTO). In this port only the
+// startup window's width uses it.
 int PortConfig_WideWidth(int widescreen, float screenAspect);
 const char* PortConfig_SecondScreenName(int mode);
 
