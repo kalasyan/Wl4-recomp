@@ -18,12 +18,13 @@
 #include "port/save.h"
 
 extern int PortTileWrapTest(void);
+extern int PortAudioTest(void);
 
 static void Usage(void)
 {
     fprintf(stderr,
             "usage: wl4_headless [ROM] --frames N [--dump FILE] [--shots FILE] [--wav FILE] [--from-step S]\n"
-            "           [--input FILE] [--save FILE] [--mgba-colors] [--selftest] [--test-bios] [--test-io]\n"
+            "           [--input FILE] [--save FILE] [--audio-at F:SETTING=VALUE] [--mgba-colors] [--selftest] [--test-bios] [--test-io]\n"
             "           [--fault rom-write|unmapped|stack-overflow] [--asan-probe] [--test-save DIRECTORY]\n"
             "  ROM defaults to baserom_us.gba in the current directory.\n"
             "  The window is the wl4 executable (port/frontend); this one runs the game headless and tests.\n"
@@ -33,7 +34,10 @@ static void Usage(void)
             "  --input presses keys from a script (port/include/port/input_script.h).\n"
             "  --mgba-colors blends colours as mGBA does, to compare with it.\n"
             "  --save keeps SRAM in FILE (an mGBA .sav).\n"
-            "  --test-arm64 checks the AArch64 load/store emulation (alone).\n");
+            "  --audio-at F:SETTING=VALUE sets the player's mix from frame F on, as the window's Sound\n"
+            "  page does: music=PERCENT, effects=PERCENT, mono=0|1. Repeatable.\n"
+            "  --test-arm64 checks the AArch64 load/store emulation (alone).\n"
+            "  --test-audio checks the player's sound mix (alone, no ROM).\n");
 }
 
 // --- Self-test of the game coroutine -------------------------------------------------------
@@ -148,6 +152,60 @@ static void GameEntry(void)
 #define REG_KEYINPUT 0x130
 #define KEYS_ALL 0x3FF
 
+// --- The player's mix, by frame (--audio-at) ---------------------------------------------
+
+#define MAX_AUDIO_CHANGES 32
+
+// A setting of the mix: a group's volume, or the output (MONO).
+#define AUDIO_SETTING_MONO PORT_AUDIO_GROUP_COUNT
+
+static struct AudioChange {
+    unsigned int frame;
+    unsigned int setting;  // an enum PortAudioGroup, or AUDIO_SETTING_MONO
+    unsigned int value;
+} sAudioChanges[MAX_AUDIO_CHANGES];
+static int sAudioChangeCount;
+
+// Parses F:SETTING=VALUE; returns 0 when it is valid.
+static int AddAudioChange(const char *spec)
+{
+    static const struct {
+        const char *name;
+        unsigned int setting, max;
+    } kSettings[] = {
+        { "music", PORT_AUDIO_MUSIC, 100 },
+        { "effects", PORT_AUDIO_EFFECTS, 100 },
+        { "mono", AUDIO_SETTING_MONO, 1 },
+    };
+    struct AudioChange *c = &sAudioChanges[sAudioChangeCount];
+    char name[16];
+    unsigned int i;
+
+    if (sAudioChangeCount == MAX_AUDIO_CHANGES || sscanf(spec, "%u:%15[a-z]=%u", &c->frame, name, &c->value) != 3)
+        return -1;
+    for (i = 0; i < sizeof(kSettings) / sizeof(kSettings[0]); i++)
+        if (strcmp(name, kSettings[i].name) == 0 && c->value <= kSettings[i].max) {
+            c->setting = kSettings[i].setting;
+            sAudioChangeCount++;
+            return 0;
+        }
+    return -1;
+}
+
+// Applies the changes for the frame after `frame` frames, before it runs.
+static void ApplyAudioChanges(unsigned int frame)
+{
+    int i;
+
+    for (i = 0; i < sAudioChangeCount; i++)
+        if (sAudioChanges[i].frame != frame)
+            continue;
+        else if (sAudioChanges[i].setting == AUDIO_SETTING_MONO)
+            PortAudioSetMono((int)sAudioChanges[i].value);
+        else
+            PortAudioSetGroupVolume((enum PortAudioGroup)sAudioChanges[i].setting, sAudioChanges[i].value);
+}
+
 // --- WAV output ---------------------------------------------------------------------------
 
 static void Put16(uint8_t *p, unsigned int v)
@@ -230,6 +288,7 @@ static int RunGame(unsigned int frames, const char *dumpPath, const char *shotsP
     if (PortFrameStart(GameEntry))
         return 1;
     while (PortFrameCount() < frames) {
+        ApplyAudioChanges(PortFrameCount());
         // The keys for the step the main loop runs next, which reads them when it starts.
         if (inputPath != NULL)
             PortIoWrite16(REG_KEYINPUT, (uint16_t)(~PortInputScriptKeys(PortFrameSteps() + 1) & KEYS_ALL));
@@ -310,6 +369,9 @@ int main(int argc, char **argv)
     if (PortReserveGbaMemory())
         return 1;
     PortInstallFaultHandler();
+    // The player's mix in the sound hardware; needs no ROM.
+    if (argc == 2 && strcmp(argv[1], "--test-audio") == 0)
+        return PortAudioTest();
 
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--selftest") == 0)
@@ -340,7 +402,12 @@ int main(int argc, char **argv)
             inputPath = argv[++i];
         else if (strcmp(argv[i], "--save") == 0 && i + 1 < argc)
             savePath = argv[++i];
-        else if (strcmp(argv[i], "--mgba-colors") == 0)
+        else if (strcmp(argv[i], "--audio-at") == 0 && i + 1 < argc) {
+            if (AddAudioChange(argv[++i])) {
+                fprintf(stderr, "--audio-at %s: expected F:music|effects=0-100 or F:mono=0|1\n", argv[i]);
+                return 2;
+            }
+        } else if (strcmp(argv[i], "--mgba-colors") == 0)
             colors = PORT_PPU_COLORS_MGBA;
         else if (strcmp(argv[i], "--fault") == 0 && i + 1 < argc)
             sFault = argv[++i];

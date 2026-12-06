@@ -367,6 +367,22 @@ void PageSoundSpeed()
 
     if (ImGui::SliderInt("Volume", &cfg.volume, 0, 100, "%d %%"))
         sHost.applyConfig();
+    // Music at 0 is "music off": one row, so the setting cannot disagree with itself.
+    // AlwaysClamp: a typed value (Enter on the slider) stays in 0-100.
+    if (ImGui::SliderInt("Music", &cfg.musicVolume, 0, 100, cfg.musicVolume == 0 ? "Off" : "%d %%",
+                         ImGuiSliderFlags_AlwaysClamp))
+        sHost.applyConfig();
+    if (ImGui::SliderInt("Effects", &cfg.effectsVolume, 0, 100, cfg.effectsVolume == 0 ? "Off" : "%d %%",
+                         ImGuiSliderFlags_AlwaysClamp))
+        sHost.applyConfig();
+    Hint("Music includes the jingles and fanfares. Effects are everything else, Wario's voice too. "
+         "Music at Off keeps the effects at their level.");
+    static const char* const kOutputs[] = { "Stereo", "Mono" };
+    int output = cfg.mono ? 1 : 0;
+    if (ImGui::Combo("Output", &output, kOutputs, 2)) {
+        cfg.mono = output == 1;
+        sHost.applyConfig();
+    }
     ImGui::Spacing();
     ImGui::SeparatorText("Fast forward");
     if (ImGui::SliderInt("Speed", &cfg.fastForwardSpeed, 2, 10, "x%d"))

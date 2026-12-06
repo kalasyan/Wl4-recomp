@@ -31,4 +31,26 @@ void PortAudioRun(unsigned int cycles);
 // returns how many. Frames not taken before the buffer fills are dropped, oldest first.
 size_t PortAudioTake(int16_t *frames, size_t maxFrames);
 
+// The player's mix. The sound engine plays music and sound effects on separate music players
+// (m4a_native.c says which is which); the frontend sets each group's volume. These are the
+// player's settings, not machine state: save states do not hold them. At 100 % the output is
+// sample for sample the game's own.
+enum PortAudioGroup {
+    PORT_AUDIO_MUSIC,    // music, jingles and fanfares
+    PORT_AUDIO_EFFECTS,  // everything else
+    PORT_AUDIO_GROUP_COUNT
+};
+
+// Sets a group's volume, in percent (0-100).
+void PortAudioSetGroupVolume(enum PortAudioGroup group, unsigned int percent);
+
+// A group's volume as a gain out of 256.
+unsigned int PortAudioGroupGain(enum PortAudioGroup group);
+
+// The sound engine says which group a PSG channel (0-3) plays for, after each update.
+void PortAudioSetPsgGroup(int channel, enum PortAudioGroup group);
+
+// Mono output: PortAudioTake gives both sides the mean of left and right.
+void PortAudioSetMono(int mono);
+
 #endif  // GUARD_PORT_AUDIO_H
