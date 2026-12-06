@@ -59,6 +59,7 @@ enum {
 enum {
     PORT_HUD_NORMAL, // the gameplay HUD as the game draws it
     PORT_HUD_HIDDEN, // no hearts, coin counter or boss gauge
+    PORT_HUD_DOUBLE, // each piece twice its size, where the window has room (else Normal)
     PORT_HUD_COUNT
 };
 

@@ -8,7 +8,7 @@
 //   sync_to_display = false      ; lock the game to 60/120 Hz screens
 //   frame_blend = false          ; mix frames on 90/144 Hz screens
 //   widescreen = auto            ; off | auto | 16:10 | 16:9 | 2:1 | window
-//   hud = normal                 ; normal | hidden
+//   hud = normal                 ; normal | hidden | double
 //   [audio]
 //   volume = 100                 ; percent, 0 = muted
 //   [input]
@@ -43,7 +43,7 @@ static const char* const sWideNames[PORT_WIDE_COUNT] = { "off", "auto", "16:10",
 
 static const char* const sScreen2Names[PORT_SCREEN2_COUNT] = { "off", "map", "unit", "army" };
 
-static const char* const sHudNames[PORT_HUD_COUNT] = { "normal", "hidden" };
+static const char* const sHudNames[PORT_HUD_COUNT] = { "normal", "hidden", "double" };
 
 const char* PortConfig_InputName(int input)
 {
@@ -380,7 +380,7 @@ bool PortConfig_Save(const PortConfig* cfg, const char* path)
     fprintf(f, "frame_blend = %s ; mix frames on 90/144 Hz screens\n", cfg->frameBlend ? "true" : "false");
     fprintf(f, "widescreen = %s ; off | auto | 16:10 | 16:9 | 2:1 | window\n", sWideNames[cfg->widescreen]);
     fprintf(f, "second_screen = %s ; off | map | unit | army\n", sScreen2Names[cfg->secondScreen]);
-    fprintf(f, "hud = %s ; normal | hidden\n\n", sHudNames[cfg->hudMode]);
+    fprintf(f, "hud = %s ; normal | hidden | double\n\n", sHudNames[cfg->hudMode]);
 
     fprintf(f, "[rumble]\n");
     fprintf(f, "gamepad = %s\n", cfg->rumbleGamepad ? "true" : "false");

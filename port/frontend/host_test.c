@@ -5,18 +5,22 @@
 //                 [--canvas WxH | --canvas-at F WxH]... [--hud MODE | --hud-at F MODE]...
 //                 [--test-vram-ring]
 //   wl4_core_test --test-canvas
-//   wl4_core_test --plan-hud DIR
+//   wl4_core_test --plan-hud DIR [double]
 //
 // --sram starts from a copy of an in-game save (it is never written); --sram-out writes the save
 // the game makes to FILE. --hash-ram adds a hash of the game's RAM (EWRAM, IWRAM, SRAM) to each
 // frame's line: the game state, which the picture size must never change. --canvas asks for a picture
 // of WxH pixels from the start (the "Window" screen shape; port.h Port_WideSetSize), --canvas-at
 // from frame F on, to test resizing. --test-canvas checks Port_CanvasSize, the canvas solver.
-// --hud sets the HUD mode (normal, hidden) from the start, --hud-at from frame F on (port.h
+// --hud sets the HUD mode (normal, hidden, double) from the start, --hud-at from frame F on (port.h
 // Port_HudSetMode): the frontend's "HUD" row.
 // --plan-hud draws the docked gameplay HUD (port/src/screen_shape.c) on the canvas of every
 // shape of the recomp ladder, as boxes, to DIR/plan-WxH.ppm (one canvas pixel per pixel), with
-// the same solver and dock rule the game uses: the layout checked before any game run.
+// the same solver and dock rule the game uses: the layout checked before any game run. With
+// "double" it draws the HUD size Double plan instead (PortScreenShapeHudPlan), one picture per
+// case (plan-WxH-level.ppm, -escape.ppm: a level with the escape timer, -boss.ppm), with the
+// timer's box where it shows, and fails if a piece leaves the canvas, the two groups overlap, a
+// group meets the timer, or a doubled HUD is taller than the share cap.
 // --test-vram-ring streams a room's margins through the VRAM maps instead of drawing them from
 // the room's data (port/include/port/screen_shape.h), to measure the maps' limit.
 //
@@ -327,6 +331,94 @@ static int PlanHud(const char* dir)
     return failed;
 }
 
+static int WritePpm(const char* path, const uint32_t* px, int w, int h)
+{
+    FILE* f = fopen(path, "wb");
+    if (!f)
+        return 1;
+    fprintf(f, "P6\n%d %d\n255\n", w, h);
+    for (int k = 0; k < w * h; k++) {
+        const uint8_t rgb[3] = { (uint8_t)px[k], (uint8_t)(px[k] >> 8), (uint8_t)(px[k] >> 16) };
+        fwrite(rgb, 1, 3, f);
+    }
+    fclose(f);
+    return 0;
+}
+
+// The HUD size Double plan on every ladder shape, for both layouts.
+static int PlanHudDouble(const char* dir)
+{
+    static const int kLadder[][2] = {
+        { 1920, 1080 }, { 2688, 1216 }, { 1600, 1200 }, { 1240, 1080 }, { 2560, 1080 }, { 5120, 1440 },
+        { 640, 480 },   { 3840, 2160 }, { 1080, 1920 }, { 1337, 777 },  { 1440, 960 },
+    };
+    static const struct {
+        const char* name;
+        int layout, timer;
+    } kCases[] = { { "level", PORT_HUD_LAYOUT_LEVEL, 0 },
+                   { "escape", PORT_HUD_LAYOUT_LEVEL, 1 },
+                   { "boss", PORT_HUD_LAYOUT_BOSS, 1 } };
+    static const int kTimer[4] = { 80, 0, 161, 40 };  // screen_shape.c kTimer
+    int failed = 0;
+
+    for (size_t i = 0; i < sizeof(kLadder) / sizeof(kLadder[0]); i++) {
+        for (size_t c = 0; c < sizeof(kCases) / sizeof(kCases[0]); c++) {
+            const int layout = kCases[c].layout;
+            int w = GBA_SCREEN_WIDTH, h = GBA_SCREEN_HEIGHT, count, bottom = 0;
+            int box[2][4] = { { 1 << 20, 1 << 20, -(1 << 20), -(1 << 20) }, { 1 << 20, 1 << 20, -(1 << 20), -(1 << 20) } };
+            Port_CanvasSize(kLadder[i][0], kLadder[i][1], false, 0, &w, &h);
+            const int mx = (w - GBA_SCREEN_WIDTH) / 2, my = (h - GBA_SCREEN_HEIGHT) / 2;
+            const struct PortHudPlan plan = PortScreenShapeHudPlan(w, h, PORT_PPU_HUD_DOUBLE, layout, kCases[c].timer);
+            const struct PortHudPiece* p = PortScreenShapeHudPieces(layout, &count);
+            uint32_t* px = calloc((size_t)w * h, sizeof(*px));
+            bool bad = false;
+            char path[1024];
+            if (!px)
+                return 1;
+            Fill(px, w, h, 0, 0, w, h, 0xFF202020u);
+            Fill(px, w, h, mx, my, GBA_SCREEN_WIDTH, GBA_SCREEN_HEIGHT, 0xFF505050u);
+            if (kCases[c].timer)
+                Fill(px, w, h, mx + kTimer[0], my + kTimer[1], kTimer[2] - kTimer[0], kTimer[3] - kTimer[1], 0xFFE0E0E0u);
+            for (int k = 0; k < count; k++) {
+                const int right = (PortScreenShapeDockFor(p[k].x, p[k].y, p[k].width, p[k].height) & PORT_PPU_DOCK_RIGHT) != 0;
+                const int pw = p[k].width * plan.scale, ph = p[k].height * plan.scale;
+                // The game's own overhang past the GBA screen's right edge (the boss gauge's tail).
+                const int over = p[k].x + p[k].width > GBA_SCREEN_WIDTH ? (p[k].x + p[k].width - GBA_SCREEN_WIDTH) * plan.gaps : 0;
+                int x, y;
+                PortScreenShapeHudPlace(&plan, layout, w, h, p[k].x, p[k].y, p[k].width, p[k].height, &x, &y);
+                x += mx;
+                y += my;
+                bad |= x < 0 || y < 0 || x + pw - over > w || y + ph > h;
+                box[right][0] = x < box[right][0] ? x : box[right][0];
+                box[right][1] = y < box[right][1] ? y : box[right][1];
+                box[right][2] = x + pw > box[right][2] ? x + pw : box[right][2];
+                box[right][3] = y + ph > box[right][3] ? y + ph : box[right][3];
+                bottom = y + ph > bottom ? y + ph : bottom;
+                Fill(px, w, h, x, y, pw, ph, right ? 0xFF30D0E0u : 0xFF3030E0u);
+            }
+            const bool overlap = box[0][0] < box[1][2] && box[1][0] < box[0][2] && box[0][1] < box[1][3] && box[1][1] < box[0][3];
+            const bool tall = plan.scale > 1 && bottom * 100 > h * PORT_HUD_SHARE_CAP;
+            bool timerHit = false;
+            for (int g = 0; g < 2 && kCases[c].timer; g++)
+                timerHit |= box[g][0] < mx + kTimer[2] && mx + kTimer[0] < box[g][2] && box[g][1] < my + kTimer[3] &&
+                            my + kTimer[1] < box[g][3];
+            printf("plan double %4dx%-4d canvas %dx%d %-6s: scale %d gaps x%d %s, HUD rows %d px (%d%% of %d), %s\n",
+                   kLadder[i][0], kLadder[i][1], w, h, kCases[c].name, plan.scale, plan.gaps,
+                   plan.stacked ? "stacked" : "side by side", bottom, bottom * 100 / h, h,
+                   bad ? "CLIPPED" : overlap ? "OVERLAP" : tall ? "OVER THE SHARE CAP" : timerHit ? "ON THE TIMER" : "ok");
+            failed |= bad || overlap || tall || timerHit;
+            snprintf(path, sizeof(path), "%s/plan-%dx%d-%s.ppm", dir, kLadder[i][0], kLadder[i][1], kCases[c].name);
+            if (WritePpm(path, px, w, h)) {
+                free(px);
+                return 1;
+            }
+            free(px);
+        }
+    }
+    printf("hud double plan: %s\n", failed ? "FAIL" : "PASS");
+    return failed;
+}
+
 static bool ParseSize(const char* text, int* w, int* h)
 {
     return sscanf(text, "%dx%d", w, h) == 2 && *w > 0 && *h > 0;
@@ -334,7 +426,8 @@ static bool ParseSize(const char* text, int* w, int* h)
 
 static bool ParseHud(const char* text, int* mode)
 {
-    static const char* const kNames[] = { [PORT_PPU_HUD_NORMAL] = "normal", [PORT_PPU_HUD_HIDDEN] = "hidden" };
+    static const char* const kNames[] = { [PORT_PPU_HUD_NORMAL] = "normal", [PORT_PPU_HUD_HIDDEN] = "hidden",
+                                         [PORT_PPU_HUD_DOUBLE] = "double" };
     for (int i = 0; i < (int)(sizeof(kNames) / sizeof(kNames[0])); i++)
         if (strcmp(text, kNames[i]) == 0) {
             *mode = i;
@@ -350,6 +443,8 @@ int main(int argc, char** argv)
         return TestCanvas();
     if (argc == 3 && strcmp(argv[1], "--plan-hud") == 0)
         return PlanHud(argv[2]);
+    if (argc == 4 && strcmp(argv[1], "--plan-hud") == 0 && strcmp(argv[3], "double") == 0)
+        return PlanHudDouble(argv[2]);
     if (argc < 3) {
         fprintf(stderr, "usage: wl4_core_test ROM FRAMES [--input KEYS] [--save-at F] [--load-at F] "
                         "[--shot F FILE.ppm]... [--sram FILE.sav] [--canvas WxH | --canvas-at F WxH]...\n"

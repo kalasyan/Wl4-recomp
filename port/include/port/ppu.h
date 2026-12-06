@@ -46,6 +46,8 @@ void PortPpuReset(enum PortPpuColors colors);
 // Also in objDock: the sprite is a piece of the gameplay HUD (DrawGameplayHudOam), which the
 // HUD mode can hide.
 #define PORT_PPU_HUD 16
+// Also in objDock: the HUD piece draws at twice its size at its planned place (HUD size Double).
+#define PORT_PPU_HUD_X2 32
 
 // The game's answer for one frame, asked before its first line.
 struct PortPpuMargins {
@@ -80,15 +82,20 @@ int PortPpuFrameHeight(void);
 enum PortPpuHud {
     PORT_PPU_HUD_NORMAL,
     PORT_PPU_HUD_HIDDEN,
+    // Each HUD piece at twice its pixel size, still docked to its edge, where the picture has
+    // room for it (port/src/screen_shape.c PortScreenShapeHudPlan); elsewhere Normal.
+    PORT_PPU_HUD_DOUBLE,
 };
 void PortPpuSetHud(int mode);
 
 // Provided by the game side (port/src/screen_shape.c). PortScreenShapeFrame fills in the
 // margins for the frame about to be drawn; PortScreenShapeDock gives, at the end of a frame,
 // the dock bits (and PORT_PPU_HUD) of each of the 128 sprites the next frame shows (the OAM
-// the VBlank handler is about to copy).
+// the VBlank handler is about to copy). With the HUD mode Double on a canvas of
+// canvasW x canvasH it also gives, for a piece marked PORT_PPU_HUD_X2, where its top left
+// corner goes (place, in the GBA screen's coordinates).
 void PortScreenShapeFrame(struct PortPpuMargins *margins);
-void PortScreenShapeDock(unsigned char dock[128]);
+void PortScreenShapeDock(unsigned char dock[128], int hudMode, int canvasW, int canvasH, short place[128][2]);
 
 // Called at the start of each line's HBlank (0-227): draws lines 0-159, and finishes the
 // frame at line 160.

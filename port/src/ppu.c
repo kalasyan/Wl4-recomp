@@ -134,6 +134,7 @@ static uint32_t *sCanvas;           // the picture of a larger canvas (sFrame is
 static void *sLineStore;            // the line arrays of a larger canvas
 static struct PortPpuMargins sMargins;
 static unsigned char sDock[128];    // PORT_PPU_DOCK_* and PORT_PPU_HUD of each sprite
+static short sPlace[128][2];        // where a PORT_PPU_HUD_X2 sprite's top left corner goes
 static int sHudMode = PORT_PPU_HUD_NORMAL;
 
 // Whether sprite i is a HUD piece the HUD mode leaves out of the picture.
@@ -493,6 +494,58 @@ static void PutObj(int x, unsigned int texel, unsigned int palette, unsigned int
     }
 }
 
+// Where a sprite's pixels are in VRAM, and its palette. 0 if it draws nothing.
+static int ObjTilesFor(uint16_t a, uint16_t c, uint16_t dispcnt, int width, struct ObjTiles *t,
+                       unsigned int *palette)
+{
+    unsigned int tile = c & 0x3FF;
+
+    // In the bitmap modes the first half of sprite VRAM holds the bitmap.
+    if (DISPCNT_MODE(dispcnt) >= 3 && tile < 512)
+        return 0;
+
+    t->color256 = (a & OBJ_256_COLORS) != 0;
+    if (dispcnt & DISPCNT_OBJ_1D) {
+        t->base = tile * 0x20;
+        t->stride = (uint32_t)(t->color256 ? width : width / 2);
+        t->wrap = 0x7FFE;
+        t->rowBase = 0;
+    } else {
+        t->base = (tile & ~(unsigned int)t->color256) * 0x20;
+        t->stride = 0x80;
+        t->wrap = 0x3FE;
+        t->rowBase = t->base & 0x7C00;
+    }
+    *palette = t->color256 ? OBJ_PALETTE : OBJ_PALETTE + (c >> 12) * 16;
+    return 1;
+}
+
+// Draws a regular (not affine) sprite on line y at `scale` times its size, its top left corner
+// at (x0, top): a HUD piece of the HUD size Double. Mosaic does not apply.
+static void DrawSpriteScaled(uint16_t a, uint16_t b, uint16_t c, int y, uint16_t dispcnt, int x0, int top,
+                             int scale)
+{
+    int width = kObjSizes[(a >> 14) * 4 + (b >> 14)][0];
+    int height = kObjSizes[(a >> 14) * 4 + (b >> 14)][1];
+    int mode = OBJ_MODE(a), inY, outX, end;
+    unsigned int priority = (c >> 10) & 3, palette;
+    struct ObjTiles t;
+
+    if (!ObjTilesFor(a, c, dispcnt, width, &t, &palette))
+        return;
+    inY = (y - top) / scale;
+    if (b & OBJ_VFLIP)
+        inY = height - inY - 1;
+    outX = x0 > sLeft ? x0 : sLeft;
+    end = x0 + width * scale < sRight ? x0 + width * scale : sRight;
+    for (; outX < end; outX++) {
+        int inX = (outX - x0) / scale;
+        if (b & OBJ_HFLIP)
+            inX = width - inX - 1;
+        PutObj(outX, ObjTexel(&t, inX, inY), palette, priority, mode);
+    }
+}
+
 // Draws one sprite on a line. y is the line, or the first line of the mosaic block. x0 and
 // spriteY are where the sprite starts; with wrapY, spriteY is OAM's 8-bit Y and a sprite that
 // crosses line 255 continues at the top, as on the GBA.
@@ -503,29 +556,13 @@ static void DrawSprite(uint16_t a, uint16_t b, uint16_t c, int y, uint16_t dispc
     int height = kObjSizes[(a >> 14) * 4 + (b >> 14)][1];
     int mode = OBJ_MODE(a);
     unsigned int priority = (c >> 10) & 3;
-    unsigned int tile = c & 0x3FF;
     int mosaicH = (a & OBJ_MOSAIC) ? ((mosaic >> 8) & 0xF) + 1 : 1;
     unsigned int palette;
     struct ObjTiles t;
     int inY, outX, end;
 
-    // In the bitmap modes the first half of sprite VRAM holds the bitmap.
-    if (DISPCNT_MODE(dispcnt) >= 3 && tile < 512)
+    if (!ObjTilesFor(a, c, dispcnt, width, &t, &palette))
         return;
-
-    t.color256 = (a & OBJ_256_COLORS) != 0;
-    if (dispcnt & DISPCNT_OBJ_1D) {
-        t.base = tile * 0x20;
-        t.stride = (uint32_t)(t.color256 ? width : width / 2);
-        t.wrap = 0x7FFE;
-        t.rowBase = 0;
-    } else {
-        t.base = (tile & ~(unsigned int)t.color256) * 0x20;
-        t.stride = 0x80;
-        t.wrap = 0x3FE;
-        t.rowBase = t.base & 0x7C00;
-    }
-    palette = t.color256 ? OBJ_PALETTE : OBJ_PALETTE + (c >> 12) * 16;
 
     inY = y - spriteY;
     if (a & OBJ_AFFINE) {
@@ -661,6 +698,7 @@ static void DrawCanvasSprites(int y, uint16_t dispcnt, uint16_t mosaic)
         int height = kObjSizes[(a >> 14) * 4 + (b >> 14)][1];
         int oamY = a & 0xFF, oamX = b & 0x1FF, cost = width, endY, localY = y;
         int x0, top, onGba, draw, wrapY = 0, dock = sDock[i] & PORT_PPU_DOCK_SIDES;
+        int scaled = (sDock[i] & PORT_PPU_HUD_X2) && !(a & OBJ_AFFINE);
 
         if (!(a & OBJ_AFFINE) && (a & OBJ_DOUBLE_SIZE))
             continue;  // hidden
@@ -685,7 +723,14 @@ static void DrawCanvasSprites(int y, uint16_t dispcnt, uint16_t mosaic)
             top -= sMarginY;
         if (dock & PORT_PPU_DOCK_BOTTOM)
             top += sMarginY;
-        if (onGba && !dock) {
+        if (scaled) {
+            // HUD size Double: at its planned place, twice its size (screen_shape.c).
+            x0 = sPlace[i][0];
+            top = sPlace[i][1];
+            if (y >= top && y < top + 2 * height && x0 < sRight && x0 + 2 * width > sLeft && !HudHidden(i))
+                DrawSpriteScaled(a, b, c, y, dispcnt, x0, top, 2);
+            draw = 0;
+        } else if (onGba && !dock) {
             // As the GBA draws it (only its margin part is new).
             draw = 1;
             top = oamY;
@@ -1008,9 +1053,10 @@ static void DrawLine(unsigned int line)
         for (n = HEIGHT; n < HEIGHT + sMarginY; n++)
             DrawMarginLine(n, dispcnt, mosaic, mode);
         // The OAM the VBlank handler is about to copy, which the next frame shows.
-        PortScreenShapeDock(sDock);
+        PortScreenShapeDock(sDock, sHudMode, WIDTH + 2 * sMarginX, HEIGHT + 2 * sMarginY, sPlace);
     } else if (line == HEIGHT - 1 && sHudMode != PORT_PPU_HUD_NORMAL) {
-        PortScreenShapeDock(sDock);  // the GBA frame needs the HUD slots only to hide them
+        // The GBA frame needs the HUD slots only to hide them (Double needs margins).
+        PortScreenShapeDock(sDock, sHudMode, WIDTH, HEIGHT, sPlace);
     }
     if (dispcnt & DISPCNT_FORCED_BLANK)
         return;
@@ -1107,7 +1153,7 @@ void PortPpuSetCanvas(int width, int height)
 
 void PortPpuSetHud(int mode)
 {
-    sHudMode = mode == PORT_PPU_HUD_HIDDEN ? mode : PORT_PPU_HUD_NORMAL;
+    sHudMode = mode == PORT_PPU_HUD_HIDDEN || mode == PORT_PPU_HUD_DOUBLE ? mode : PORT_PPU_HUD_NORMAL;
 }
 
 int PortPpuFrameWidth(void)

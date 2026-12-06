@@ -26,7 +26,7 @@ static void Usage(void)
             "usage: wl4_headless [ROM] --frames N [--dump FILE] [--shots FILE] [--wav FILE] [--from-step S]\n"
             "           [--input FILE] [--save FILE] [--mgba-colors] [--selftest] [--test-bios] [--test-io]\n"
             "           [--fault rom-write|unmapped|stack-overflow] [--asan-probe] [--test-save DIRECTORY]\n"
-            "           [--hud normal|hidden]\n"
+            "           [--hud normal|hidden|double]\n"
             "  ROM defaults to baserom_us.gba in the current directory.\n"
             "  The window is the wl4 executable (port/frontend); this one runs the game headless and tests.\n"
             "  --frames N runs the game headless for N frames; --dump writes GBA memory after each,\n"
@@ -357,6 +357,8 @@ int main(int argc, char **argv)
             hud = PORT_PPU_HUD_NORMAL, i++;
         else if (strcmp(argv[i], "--hud") == 0 && i + 1 < argc && strcmp(argv[i + 1], "hidden") == 0)
             hud = PORT_PPU_HUD_HIDDEN, i++;
+        else if (strcmp(argv[i], "--hud") == 0 && i + 1 < argc && strcmp(argv[i + 1], "double") == 0)
+            hud = PORT_PPU_HUD_DOUBLE, i++;  // the GBA frame has no margins: drawn as Normal
         else if (argv[i][0] == '-') {
             Usage();
             return 2;

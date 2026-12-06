@@ -466,7 +466,9 @@ static bool SetFrameSize(int width, int height)
 }
 
 // The settings' HUD modes are the PPU's.
-_Static_assert(PORT_HUD_NORMAL == PORT_PPU_HUD_NORMAL && PORT_HUD_HIDDEN == PORT_PPU_HUD_HIDDEN, "HUD modes");
+_Static_assert(PORT_HUD_NORMAL == PORT_PPU_HUD_NORMAL && PORT_HUD_HIDDEN == PORT_PPU_HUD_HIDDEN &&
+                   PORT_HUD_DOUBLE == PORT_PPU_HUD_DOUBLE,
+               "HUD modes");
 
 static void ApplyVideoConfig(void)
 {

@@ -267,8 +267,143 @@ unsigned char PortScreenShapeDockFor(int x, int y, int width, int height)
                            (y + height / 2 < GBA_HEIGHT / 2 ? PORT_PPU_DOCK_TOP : PORT_PPU_DOCK_BOTTOM));
 }
 
-void PortScreenShapeDock(unsigned char dock[128])
+// --- HUD size ------------------------------------------------------------------------------------
+
+// DrawGameplayHudOam's pieces at rest (src/hud.c): OAM x, y and the size of each slot.
+static const struct PortHudPiece kHudLevel[] = {
+    { "hearts", 9, 6, 32, 16 }, { "hearts", 41, 6, 32, 16 },
+    { "coins", 179, 6, 8, 8 },  { "coins", 188, 6, 16, 8 },  { "coins", 204, 6, 32, 8 },
+};
+static const struct PortHudPiece kHudBoss[] = {
+    { "hearts", 9, 6, 32, 8 },        { "hearts", 41, 6, 32, 8 },       { "boss gauge", 161, 6, 32, 8 },
+    { "boss gauge", 193, 6, 32, 8 }, { "boss gauge", 225, 6, 16, 8 },
+};
+
+const struct PortHudPiece *PortScreenShapeHudPieces(int layout, int *count)
 {
+    if (layout == PORT_HUD_LAYOUT_BOSS) {
+        *count = (int)(sizeof(kHudBoss) / sizeof(kHudBoss[0]));
+        return kHudBoss;
+    }
+    *count = (int)(sizeof(kHudLevel) / sizeof(kHudLevel[0]));
+    return kHudLevel;
+}
+
+// The box around a layout's left-hand (right = 0) or right-hand group, on the GBA screen.
+struct HudBox {
+    int x0, y0, x1, y1;
+};
+
+static struct HudBox HudGroup(int layout, int right)
+{
+    struct HudBox box = { 1 << 20, 1 << 20, -(1 << 20), -(1 << 20) };
+    int count, i;
+    const struct PortHudPiece *p = PortScreenShapeHudPieces(layout, &count);
+
+    for (i = 0; i < count; i++) {
+        if (!(PortScreenShapeDockFor(p[i].x, p[i].y, p[i].width, p[i].height) & PORT_PPU_DOCK_RIGHT) != !right)
+            continue;
+        box.x0 = p[i].x < box.x0 ? p[i].x : box.x0;
+        box.y0 = p[i].y < box.y0 ? p[i].y : box.y0;
+        box.x1 = p[i].x + p[i].width > box.x1 ? p[i].x + p[i].width : box.x1;
+        box.y1 = p[i].y + p[i].height > box.y1 ? p[i].y + p[i].height : box.y1;
+    }
+    return box;
+}
+
+// The escape and boss timers at rest, top centre of the GBA screen (the timer sprite, measured
+// in a frog-switch run): a centred prompt that keeps its place and size, so the HUD keeps clear.
+static const struct HudBox kTimer = { 80, 0, 161, 40 };
+
+static int Overlap(struct HudBox a, struct HudBox b, int gap)
+{
+    return a.x0 < b.x1 + gap && b.x0 < a.x1 + gap && a.y0 < b.y1 + gap && b.y0 < a.y1 + gap;
+}
+
+// A group's box under a plan, in the GBA screen's coordinates of the canvas.
+static struct HudBox HudPlaced(const struct PortHudPlan *plan, int layout, int width, int height, int right)
+{
+    const struct HudBox g = HudGroup(layout, right);
+    struct HudBox box;
+
+    // The group's top left corner goes where a piece there would (it docks to the group's side).
+    PortScreenShapeHudPlace(plan, layout, width, height, g.x0, g.y0, 1, 1, &box.x0, &box.y0);
+    box.x1 = box.x0 + plan->scale * (g.x1 - g.x0);
+    box.y1 = box.y0 + plan->scale * (g.y1 - g.y0);
+    return box;
+}
+
+// The Double plan of one layout, or scale 1 if it does not fit.
+static struct PortHudPlan HudPlanLayout(int width, int height, int layout, int timer)
+{
+    static const struct PortHudPlan kTries[] = {
+        { PORT_HUD_DOUBLE_SCALE, PORT_HUD_DOUBLE_SCALE, 0 },  // side by side, the gaps doubled
+        { PORT_HUD_DOUBLE_SCALE, 1, 0 },                      // the gaps at their GBA size
+        { PORT_HUD_DOUBLE_SCALE, 1, 1 },                      // the right-hand group under the left
+    };
+    const struct PortHudPlan normal = { 1, 1, 0 };
+    const int mx = (width - GBA_WIDTH) / 2, my = (height - GBA_HEIGHT) / 2;
+    const struct HudBox canvas = { -mx, -my, GBA_WIDTH + mx, GBA_HEIGHT + my };
+    unsigned int t;
+
+    for (t = 0; t < sizeof(kTries) / sizeof(kTries[0]); t++) {
+        const struct HudBox l = HudPlaced(&kTries[t], layout, width, height, 0);
+        const struct HudBox r = HudPlaced(&kTries[t], layout, width, height, 1);
+        const int bottom = (l.y1 > r.y1 ? l.y1 : r.y1) - canvas.y0;
+        // The boss gauge overhangs the GBA screen's right edge by a pixel in the game itself.
+        const int over = HudGroup(layout, 1).x1 > GBA_WIDTH ? (HudGroup(layout, 1).x1 - GBA_WIDTH) * kTries[t].gaps : 0;
+        if (bottom * 100 > height * PORT_HUD_SHARE_CAP)
+            continue;  // over the share cap
+        if (l.x0 < canvas.x0 || l.x1 > canvas.x1 || r.x0 < canvas.x0 || r.x1 - over > canvas.x1)
+            continue;  // off the picture
+        if (Overlap(l, r, PORT_HUD_GROUP_GAP))
+            continue;
+        if (timer && (Overlap(l, kTimer, PORT_HUD_GROUP_GAP) || Overlap(r, kTimer, PORT_HUD_GROUP_GAP)))
+            continue;
+        return kTries[t];
+    }
+    return normal;
+}
+
+struct PortHudPlan PortScreenShapeHudPlan(int width, int height, int hudMode, int layout, int timer)
+{
+    const struct PortHudPlan normal = { 1, 1, 0 };
+
+    // No margins, no Double: on the GBA frame alone (the Native shape) a doubled HUD would cover
+    // the GBA screen's own play area.
+    if (hudMode != PORT_PPU_HUD_DOUBLE || (width <= GBA_WIDTH && height <= GBA_HEIGHT))
+        return normal;
+    // A boss fight always has its timer; a level only once the frog switch is hit.
+    return HudPlanLayout(width, height, layout, timer || layout == PORT_HUD_LAYOUT_BOSS);
+}
+
+void PortScreenShapeHudPlace(const struct PortHudPlan *plan, int layout, int canvasW, int canvasH, int x, int y,
+                             int width, int height, int *outX, int *outY)
+{
+    const int mx = (canvasW - GBA_WIDTH) / 2, my = (canvasH - GBA_HEIGHT) / 2;
+    const int right = (PortScreenShapeDockFor(x, y, width, height) & PORT_PPU_DOCK_RIGHT) != 0;
+    const struct HudBox g = HudGroup(layout, right), l = HudGroup(layout, 0);
+    const int s = plan->scale, k = plan->gaps;
+
+    // Each group scales about its own corner: the group's gap to the edge times k, the piece's
+    // offset inside the group times s. At scale 1 this is the dock rule (PortScreenShapeDockFor).
+    if (right)
+        *outX = GBA_WIDTH + mx - k * (GBA_WIDTH - g.x1) - s * (g.x1 - x);
+    else
+        *outX = -mx + k * g.x0 + s * (x - g.x0);
+    if (right && plan->stacked)
+        *outY = -my + k * l.y0 + s * (l.y1 - l.y0) + PORT_HUD_GROUP_GAP + s * (y - g.y0);
+    else
+        *outY = -my + k * g.y0 + s * (y - g.y0);
+}
+
+void PortScreenShapeDock(unsigned char dock[128], int hudMode, int canvasW, int canvasH, short place[128][2])
+{
+    // Boss rooms draw the boss layout (DrawGameplayHudOam: stage > 3).
+    const int layout = gCurrentStageNumber > 3 ? PORT_HUD_LAYOUT_BOSS : PORT_HUD_LAYOUT_LEVEL;
+    // The escape timer runs from the frog switch on (gTimerState 1-10; 11 ends a boss fight).
+    const int timer = gTimerState >= 1 && gTimerState <= 10;
+    const struct PortHudPlan plan = PortScreenShapeHudPlan(canvasW, canvasH, hudMode, layout, timer);
     unsigned int i;
 
     memset(dock, 0, 128);
@@ -285,5 +420,12 @@ void PortScreenShapeDock(unsigned char dock[128])
         if (y >= 192)
             y -= 256;
         dock[i] = PortScreenShapeDockFor(x, y, size[0], size[1]) | PORT_PPU_HUD;
+        if (plan.scale > 1) {
+            int px, py;
+            PortScreenShapeHudPlace(&plan, layout, canvasW, canvasH, x, y, size[0], size[1], &px, &py);
+            dock[i] |= PORT_PPU_HUD_X2;
+            place[i][0] = (short)px;
+            place[i][1] = (short)py;
+        }
     }
 }
