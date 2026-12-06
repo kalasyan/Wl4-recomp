@@ -34,7 +34,11 @@ static uint64_t sFrames;
 static uint8_t sSavedSram[SRAM_SIZE];  // what the save file holds
 static unsigned int sSramQuiet;        // frames since SRAM last changed, while it differs
 static uint8_t sLastSram[SRAM_SIZE];
-static uint32_t sPicture[GBA_SCREEN_WIDTH * GBA_SCREEN_HEIGHT];
+static uint32_t sPictureGba[GBA_SCREEN_WIDTH * GBA_SCREEN_HEIGHT];
+static uint32_t* sPicture = sPictureGba; // the last frame, sPictureW x sPictureH
+static int sPictureW = GBA_SCREEN_WIDTH, sPictureH = GBA_SCREEN_HEIGHT;
+static int sCanvasW = GBA_SCREEN_WIDTH, sCanvasH = GBA_SCREEN_HEIGHT; // asked for by the host
+static int sHudMode = PORT_PPU_HUD_NORMAL;                             // asked for by the host
 
 void Port_RequestQuit(void)
 {
@@ -51,14 +55,41 @@ uint64_t Port_FrameCount(void)
     return sFrames;
 }
 
-void Port_WideSetWidth(int width)
+void Port_WideSetSize(int width, int height)
 {
-    (void)width;
+    sCanvasW = width > GBA_SCREEN_WIDTH ? width : GBA_SCREEN_WIDTH;
+    sCanvasH = height > GBA_SCREEN_HEIGHT ? height : GBA_SCREEN_HEIGHT;
 }
 
-int Port_WideWidth(void)
+void Port_HudSetMode(int mode)
 {
-    return GBA_SCREEN_WIDTH;
+    sHudMode = mode;
+}
+
+void Port_CanvasSize(int drawW, int drawH, bool integerScaling, int maxSize, int* width, int* height)
+{
+    float scale;
+    int w, h;
+
+    if (drawW <= 0 || drawH <= 0) // minimised: keep the canvas
+        return;
+    // The GBA screen at the size the picture would have without margins, then as many whole
+    // pixels around it as the drawable holds at that scale, the same on both sides.
+    scale = (float)drawW / GBA_SCREEN_WIDTH;
+    if ((float)drawH / GBA_SCREEN_HEIGHT < scale)
+        scale = (float)drawH / GBA_SCREEN_HEIGHT;
+    if (integerScaling && scale >= 1.0f)
+        scale = (float)(int)scale;
+    w = (int)((float)drawW / scale + 0.001f);
+    h = (int)((float)drawH / scale + 0.001f);
+    if (maxSize > 0) { // the renderer's largest texture (a device limit)
+        w = w < maxSize ? w : maxSize;
+        h = h < maxSize ? h : maxSize;
+    }
+    w = w > GBA_SCREEN_WIDTH ? GBA_SCREEN_WIDTH + (w - GBA_SCREEN_WIDTH) / 2 * 2 : GBA_SCREEN_WIDTH;
+    h = h > GBA_SCREEN_HEIGHT ? GBA_SCREEN_HEIGHT + (h - GBA_SCREEN_HEIGHT) / 2 * 2 : GBA_SCREEN_HEIGHT;
+    *width = w;
+    *height = h;
 }
 
 void Port_Log(const char* fmt, ...)
@@ -151,7 +182,22 @@ static void FlushSave(bool now)
 static void CopyPicture(void)
 {
     const uint32_t* frame = PortPpuFrame();
-    for (int i = 0; i < GBA_SCREEN_WIDTH * GBA_SCREEN_HEIGHT; i++)
+    const int w = PortPpuFrameWidth(), h = PortPpuFrameHeight();
+
+    if (w != sPictureW || h != sPictureH) {
+        uint32_t* picture = sPictureGba;
+        if (w != GBA_SCREEN_WIDTH || h != GBA_SCREEN_HEIGHT) {
+            picture = malloc((size_t)w * (size_t)h * sizeof(*picture));
+            if (!picture)
+                return; // the host keeps the last picture
+        }
+        if (sPicture != sPictureGba)
+            free(sPicture);
+        sPicture = picture;
+        sPictureW = w;
+        sPictureH = h;
+    }
+    for (int i = 0; i < w * h; i++)
         sPicture[i] = frame[i] | 0xFF000000u;
 }
 
@@ -396,6 +442,8 @@ int Port_Main(int argc, char** argv)
     while (!sQuit) {
         const uint16_t keys = Port_HostPollKeys() & PORT_KEY_MASK;
         PortIoWrite16(REG_KEYINPUT, (uint16_t)(~keys & PORT_KEY_MASK));
+        PortPpuSetCanvas(sCanvasW, sCanvasH);
+        PortPpuSetHud(sHudMode);
         if (!PortFrameRun()) {
             Port_Log("the game stopped after %llu frames", (unsigned long long)sFrames);
             break;
@@ -409,7 +457,7 @@ int Port_Main(int argc, char** argv)
         Port_HostFrameBoundary();
         if (sQuit)
             break;
-        if (!Port_HostPresent(sPicture, GBA_SCREEN_WIDTH, GBA_SCREEN_HEIGHT))
+        if (!Port_HostPresent(sPicture, sPictureW, sPictureH))
             Port_RequestQuit();
         Port_HostWaitFrame();
     }
